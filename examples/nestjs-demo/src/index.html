@@ -22,7 +22,8 @@
 
 <section id="form" hidden>
   <h2>Card form</h2>
-  <p class="muted">A data request from the vault (protocol § 4.6): the app sends the record, the fields fill in.</p>
+  <p class="muted">A data request from the vault (protocol § 4.6): the app sends the record, the fields fill in.
+    The CVV is the exception: Secret Keeper never sends it to a site, the payer types it.</p>
   <p><button id="fill" type="button">Fill from Secret Keeper</button></p>
   <p><label>Holder <input id="holder" autocomplete="off"></label></p>
   <p><label>Card number <input id="pan" autocomplete="off"></label></p>
@@ -56,7 +57,8 @@
     apiBase: '/api/sk',
     lang: 'en',
     onFilled: ({ values, sender }) => {
-      for (const key of ['holder', 'pan', 'exp', 'cvv']) document.getElementById(key).value = values[key] ?? '';
+      for (const key of ['holder', 'pan', 'exp']) document.getElementById(key).value = values[key] ?? '';
+      document.getElementById('cvv').focus();
       document.getElementById('filled').textContent = 'Filled from ' + sender;
     },
     onCancelled: () => { document.getElementById('filled').textContent = 'Cancelled in the app'; },

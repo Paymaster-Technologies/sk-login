@@ -1,5 +1,5 @@
 import { Body, Controller, Get, Inject, Logger, Post, Query, Req, Res, type Type } from '@nestjs/common';
-import { LoginError, contextFromHeaders, isKind, langFromAcceptLanguage } from '@paymastech/sk-login-core';
+import { LoginError, contextFromHeaders, isKind, langFromAcceptLanguage, requestFields } from '@paymastech/sk-login-core';
 
 import {
   DEFAULT_DATA_MAX_BODY,
@@ -34,7 +34,7 @@ interface Reply {
  *   GET  status?sid=    poll from the browser: {state[, reason][, ...onAuthenticated]}
  *   POST code           manual code entry {sid, code}: 200 {ok[, ...]} | 403 {denied, reason} | 4xx {error}
  *   GET  target         public information about the service
- *   POST request/init   {kind} from a page with a session: sid, payloadUrl, schemeUrl, ttlMs, qrSvg
+ *   POST request/init   {kind, fields?} from a page with a session: sid, fields, payloadUrl, schemeUrl, ttlMs, qrSvg
  *   GET  request/status?sid=  poll by the owner: {state} | {state:'filled', values, sender, filledAt} once
  *   POST login, data    aliases of sk/login and sk/request from the time the endpoints were
  *                       per-service entries in the app; older app builds still post here
@@ -138,10 +138,13 @@ export function createSkLoginController(prefix: string): Type<unknown> {
       if (!this.options.dataRequest) return notConfigured(res);
       const owner = await this.options.dataRequest.owner({ req, res });
       if (!owner) return json(res, 401, { error: 'unauthorized' });
-      const kind = (payload as { kind?: unknown } | null)?.kind;
+      const { kind, fields } = (payload ?? {}) as { kind?: unknown; fields?: unknown };
       if (!isKind(kind)) return json(res, 400, { error: 'bad-kind' });
+      // The page may narrow the request to some keys of the kind dictionary, nothing else.
+      const set = requestFields(kind, fields);
+      if (!set) return json(res, 400, { error: 'bad-fields' });
       const ctx = contextFromHeaders((n) => req.headers?.[n], remoteAddress(req), this.options.trustProxy !== false);
-      json(res, 200, await this.sk.initRequest(kind, owner, ctx));
+      json(res, 200, await this.sk.initRequest(kind, owner, ctx, fields === undefined ? undefined : set));
     }
 
     @Get(p('request/status'))

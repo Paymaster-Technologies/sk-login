@@ -48,7 +48,9 @@ import { SkDataRequest, ownerKey } from '@paymastech/sk-login-core';
 const data = new SkDataRequest({ identity, site: 'example.com' });
 
 // POST request/init (browser, signed in): the owner is the page session, only it gets the values
-const init = await data.init('card-details', ownerKey(sessionToken), ctx);   // { sid, kind, payloadUrl, schemeUrl, expiresAt, ttlMs }
+const init = await data.init('card-details', ownerKey(sessionToken), ctx);   // { sid, kind, fields, payloadUrl, schemeUrl, expiresAt, ttlMs }
+// only a part of the kind dictionary (never the CVV: it is not in it); an empty list or a foreign key throws
+const part = await data.init('personal-data', ownerKey(sessionToken), ctx, ['name', 'email']);
 
 // POST data (phone, text/plain): sk-data-request -> challenge envelope, sk-data / sk-data-cancel -> 204
 const r = await data.handleEnvelope(bodyText, lang);   // r.kind: 'challenge' | 'filled' | 'cancelled'
@@ -58,11 +60,14 @@ const poll = await data.poll(sid, ownerKey(sessionToken));   // { state } | { st
 ```
 
 `poll` returns the values once and wipes them; a sid asked by another owner
-answers `expired`.
+answers `expired`. The app must declare the request set (`fields`) in the
+meta of both its envelopes; another set or none is `fields-mismatch`, so an
+app build that predates `fields` is refused before the challenge. See "Data
+request" in the repository README before upgrading from 0.6.
 
 Exports: `SkLogin`, `SkDataRequest`, `LoginError`, `MemoryPendingStore`,
 `MemorySidStore`, `PendingStore`, `DataRequestStore`, `SidStore` (for Redis),
-`KINDS`, `isKind`, `ownerKey`, `resolveService`, `SITE_HOST_RE`, `TargetInfo`, `contextFromHeaders`, `describeContext`,
+`KINDS`, `isKind`, `requestFields`, `ownerKey`, `resolveService`, `SITE_HOST_RE`, `TargetInfo`, `contextFromHeaders`, `describeContext`,
 `parseUserAgent`, `langFromAcceptLanguage`, `identityFromMnemonic`,
 `generateMnemonic`, `deriveIdentityKeys`, `keyCheckDigits`, `encryptEnvelope`,
 `decryptEnvelope`, `loginMeta`, `requestMeta`, `payloadQuery`.

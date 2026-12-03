@@ -85,9 +85,15 @@ export class SkLoginService<User = unknown> {
     return this.login.poll(sid);
   }
 
-  /** Data request plus the QR as SVG; throws without the `dataRequest` option. */
-  async initRequest(kind: Kind, owner: string, ctx?: RequestContext): Promise<DataRequestInit & { qrSvg?: string }> {
-    const init = await this.dataRequest().init(kind, owner, ctx);
+  /** Data request plus the QR as SVG; `fields` narrows it to some keys of
+   *  the kind dictionary. Throws without the `dataRequest` option. */
+  async initRequest(
+    kind: Kind,
+    owner: string,
+    ctx?: RequestContext,
+    fields?: readonly string[],
+  ): Promise<DataRequestInit & { qrSvg?: string }> {
+    const init = await this.dataRequest().init(kind, owner, ctx, fields);
     if (this.options.qr === false) return init;
     const qrSvg = await QRCode.toString(init.payloadUrl, { type: 'svg', margin: 0, errorCorrectionLevel: 'H' });
     return { ...init, qrSvg };

@@ -30,6 +30,7 @@ export {
   SkDataRequest,
   isKind,
   ownerKey,
+  requestFields,
   requestMeta,
   type DataPending,
   type DataReply,
@@ -38,6 +39,7 @@ export {
   type DataRequestState,
   type DataRequestStore,
   type Kind,
+  type RequestMetaExtra,
   type SkDataRequestOptions,
 } from './request.js';
 export { SITE_HOST_RE, resolveService, type Service, type ServiceOptions } from './payload.js';

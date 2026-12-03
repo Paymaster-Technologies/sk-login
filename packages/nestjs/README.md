@@ -28,6 +28,7 @@ import { SkLoginModule } from '@paymastech/sk-login-nestjs';
         return { userId: user.id };
       },
       // Optional: data requests (§ 4.6). The owner is the page session; only it gets the values.
+      // The page asks for a kind (`{ kind }`) or for some of its fields (`{ kind, fields }`).
       dataRequest: {
         owner: ({ req }) => {
           const token = sessions.tokenFrom(req);

@@ -4,18 +4,23 @@
 // envelope. The envelopes mirror sign-in; the data travels only in the third.
 //
 // Steps:
-//   1. A page with a session calls init(kind, owner): a one-time sid and the
-//      payload `https://secretkeeper.net/request?v=1&sid=…&site=<host>&address=<sk1…>&kind=…`
+//   1. A page with a session calls init(kind, owner, ctx, fields): a one-time
+//      sid and the payload
+//      `https://secretkeeper.net/request?v=1&sid=…&site=<host>&address=<sk1…>&kind=…`
 //      (a QR for another device, `sk://request?…` for the same one); the
 //      app derives the endpoint `https://<host>/sk/request` from the host.
+//      `fields` narrows the request to a part of the kind dictionary and
+//      goes to the link as `&fields=<k1>,<k2>`; without it the request set
+//      is the whole dictionary.
 //   2. The app POSTs an sk-data-request envelope (empty text, meta.data
-//      {target, v, sid, kind}) to the data endpoint. The decrypt
-//      authenticates the address; the reply is an sk-data-challenge envelope
-//      with a one-time code (challenge v2 with the browser context when the
-//      app asks for it, as in sign-in).
+//      {target, v, sid, kind, fields}) to the data endpoint. The decrypt
+//      authenticates the address; `fields` is the request set as the app
+//      understood it and must equal the one issued for the sid. The reply
+//      is an sk-data-challenge envelope with a one-time code (challenge v2
+//      with the browser context when the app asks for it, as in sign-in).
 //   3. The app POSTs an sk-data envelope: the code in meta.data.code, the
-//      field values of the `kind` dictionary as JSON in text. Code matched,
-//      keys from the dictionary: the values wait in memory, state filled,
+//      same `fields`, the field values as JSON in text. Code matched, keys
+//      within the request set: the values wait in memory, state filled,
 //      reply 204. A refusal is a 4xx JSON {error, message} as in sign-in.
 //   4. The page polls: on filled it receives the values once (the request
 //      moves to used and is wiped); another session never sees the request.
@@ -52,11 +57,14 @@ export const SK_REQUEST_URL = 'https://secretkeeper.net/request';
 export const SK_REQUEST_SCHEME_URL = 'sk://request';
 const CODE_LENGTH = 6;
 
-/** Vault record types and their field dictionaries (protocol § 4.6): an
- *  arbitrary set of fields cannot be requested. */
+/** Vault record types and their request dictionaries (protocol § 4.6): the
+ *  keys a service may receive, not every field of the record. The card
+ *  security code (`cvv`) stays in the vault and is never handed over: the
+ *  payer types it on the page. A request can be narrowed to a part of the
+ *  dictionary (`fields`), never widened. */
 export const KINDS = {
   'login-password': ['site', 'login', 'password'],
-  'card-details': ['holder', 'pan', 'exp', 'cvv', 'billingAddress'],
+  'card-details': ['holder', 'pan', 'exp', 'billingAddress'],
   'personal-data': ['name', 'birthdate', 'phone', 'email', 'address'],
 } as const;
 
@@ -67,11 +75,26 @@ export function isKind(value: unknown): value is Kind {
   return typeof value === 'string' && value in KINDS;
 }
 
+/**
+ * The request set for `kind`: the whole dictionary, or the keys the site
+ * asked for, in dictionary order. `undefined` when `asked` is not a list,
+ * is empty or names a key outside the dictionary (`cvv` included): the
+ * protocol does not hand that over, and the app refuses such a link.
+ */
+export function requestFields(kind: Kind, asked?: unknown): string[] | undefined {
+  const dictionary: readonly string[] = KINDS[kind];
+  if (asked === undefined) return [...dictionary];
+  if (!Array.isArray(asked) || asked.length === 0 || !asked.every((key) => dictionary.includes(key))) return undefined;
+  return dictionary.filter((key) => asked.includes(key));
+}
+
 export type DataRequestState = 'new' | 'challenged' | 'filled' | 'cancelled' | 'used';
 
 export interface DataPending {
   sid: string;
   kind: Kind;
+  /** The request set: the keys the app may send, in dictionary order. */
+  fields: string[];
   /** The page session that opened the request: only it receives the values. */
   owner: string;
   createdAt: number;
@@ -99,7 +122,7 @@ export interface SkDataRequestOptions extends ServiceOptions {
   /** Context lines for challenge v2; by default IP, browser and OS, plus "Location" with `geo`. */
   describe?: Describe;
   geo?: GeoLookup;
-  /** Text overrides (kind mismatch, context labels). */
+  /** Text overrides (kind and fields mismatch, context labels). */
   messages?: Partial<Record<Lang, Partial<Messages>>>;
   now?: () => number;
 }
@@ -107,6 +130,8 @@ export interface SkDataRequestOptions extends ServiceOptions {
 export interface DataRequestInit {
   sid: string;
   kind: Kind;
+  /** The request set: what the app will show on its consent screen. */
+  fields: string[];
   payloadUrl: string;
   schemeUrl: string;
   expiresAt: number;
@@ -157,16 +182,28 @@ export class SkDataRequest {
   }
 
   /** Step 1: a new request for a record of `kind` from the session `owner`;
-   *  `ctx` is the browser that opened it (challenge v2). */
-  async init(kind: Kind, owner: string, ctx?: RequestContext): Promise<DataRequestInit> {
+   *  `ctx` is the browser that opened it (challenge v2). `fields` narrows
+   *  the request to some keys of the kind dictionary; an empty list or a
+   *  key outside the dictionary throws. */
+  async init(kind: Kind, owner: string, ctx?: RequestContext, fields?: readonly string[]): Promise<DataRequestInit> {
+    const set = requestFields(kind, fields);
+    if (!set) {
+      throw new Error(
+        `sk-login: \`fields\` must be a non-empty list of keys from the ${kind} dictionary (${KINDS[kind].join(', ')}), got ${JSON.stringify(fields)}`,
+      );
+    }
     const sid = randomBytes(24).toString('base64url');
     const createdAt = this.now();
     const expiresAt = createdAt + this.ttlMs;
-    await this.save({ sid, kind, owner, createdAt, expiresAt, state: 'new', ctx, codeAttempts: 0 });
-    const query = this.service.query(sid, this.identity.address, { kind });
+    await this.save({ sid, kind, fields: set, owner, createdAt, expiresAt, state: 'new', ctx, codeAttempts: 0 });
+    // The link names the set only when the site narrowed it. Commas stay
+    // literal, as the protocol writes them: the QR is smaller.
+    const params = this.service.query(sid, this.identity.address, fields ? { kind, fields: set.join(',') } : { kind });
+    const query = String(params).replace(/%2C/g, ',');
     return {
       sid,
       kind,
+      fields: set,
       payloadUrl: `${SK_REQUEST_URL}?${query}`,
       schemeUrl: `${SK_REQUEST_SCHEME_URL}?${query}`,
       expiresAt,
@@ -207,9 +244,19 @@ export class SkDataRequest {
       return { kind: 'cancelled' };
     }
 
+    if (meta.type !== 'sk-data-request' && meta.type !== 'sk-data') {
+      throw new LoginError(400, 'bad-meta', `unexpected envelope type: ${meta.type}`);
+    }
+    const texts = this.messages[lang];
     // The app does not show the kind-mismatch text (it has its own "refresh
     // the QR"), but it goes out in the request language like other refusals.
-    if (meta.kind !== entry.kind) throw new LoginError(400, 'kind-mismatch', this.messages[lang].kindMismatch);
+    if (meta.kind !== entry.kind) throw new LoginError(400, 'kind-mismatch', texts.kindMismatch);
+    // The set the app declares must be the one issued for the sid, in both
+    // envelopes. A build that declares none does not know the `fields`
+    // parameter and would send the whole former dictionary, the card with
+    // its CVV: refused here, before the challenge, its data never leaves
+    // the device. Such a build is also the one that shows this text.
+    if (!sameSet(meta.fields, entry.fields)) throw new LoginError(400, 'fields-mismatch', texts.fieldsMismatch);
 
     if (meta.type === 'sk-data-request') {
       if (entry.state !== 'new') {
@@ -224,29 +271,26 @@ export class SkDataRequest {
         sender: this.identity,
         recipientAddress: sender,
         plaintext,
-        meta: requestMeta(this.target, 'sk-data-challenge', entry.sid, entry.kind, undefined, cv),
+        meta: requestMeta(this.target, 'sk-data-challenge', entry.sid, entry.kind, { challenge: cv }),
         sentAtMs: this.now(),
       });
       await this.save(entry);
       return { kind: 'challenge', armored: challenge };
     }
 
-    if (meta.type === 'sk-data') {
-      if (entry.state !== 'challenged' || entry.sender !== sender) {
-        throw new LoginError(409, 'in-progress', 'no challenge is waiting for this sender');
-      }
-      await this.checkCode(entry, meta.code ?? '');
-      // Malformed data does not burn the code: the app may send it again.
-      const values = parseValues(text, entry.kind, this.messages[lang].kindMismatch);
-      entry.code = undefined;
-      entry.state = 'filled';
-      entry.values = values;
-      entry.filledAt = this.now();
-      await this.save(entry);
-      return { kind: 'filled', address: sender };
+    // sk-data
+    if (entry.state !== 'challenged' || entry.sender !== sender) {
+      throw new LoginError(409, 'in-progress', 'no challenge is waiting for this sender');
     }
-
-    throw new LoginError(400, 'bad-meta', `unexpected envelope type: ${meta.type}`);
+    await this.checkCode(entry, meta.code ?? '');
+    // Malformed data does not burn the code: the app may send it again.
+    const values = parseValues(text, entry.fields, texts);
+    entry.code = undefined;
+    entry.state = 'filled';
+    entry.values = values;
+    entry.filledAt = this.now();
+    await this.save(entry);
+    return { kind: 'filled', address: sender };
   }
 
   /**
@@ -306,7 +350,7 @@ export class SkDataRequest {
     }
     const meta = parsed as {
       type?: unknown;
-      data?: { target?: unknown; v?: unknown; sid?: unknown; kind?: unknown; code?: unknown; challenge?: unknown };
+      data?: { target?: unknown; v?: unknown; sid?: unknown; kind?: unknown; fields?: unknown; code?: unknown; challenge?: unknown };
     };
     if (typeof meta?.type !== 'string' || typeof meta.data?.sid !== 'string') {
       throw new LoginError(400, 'bad-meta', 'envelope meta lacks type or sid');
@@ -321,6 +365,7 @@ export class SkDataRequest {
       type: meta.type,
       sid: meta.data.sid,
       kind: typeof meta.data.kind === 'string' ? meta.data.kind : undefined,
+      fields: isStringList(meta.data.fields) ? meta.data.fields : undefined,
       code: typeof meta.data.code === 'string' ? meta.data.code : undefined,
       challenge: challengeVersion(meta.data.challenge),
     };
@@ -332,30 +377,48 @@ interface RequestMeta {
   sid: string;
   /** Absent only in sk-data-cancel: the cancel refers to the sid, not to a record type. */
   kind?: string;
+  /** The request set the app declares; absent in sk-data-cancel and in builds that do not know `fields`. */
+  fields?: string[];
   code?: string;
   /** Challenge version the app understands (no field means 1). */
   challenge: number;
 }
 
-/** meta of data request envelopes: as loginMeta, plus kind and (in sk-data) code. */
-export function requestMeta(
-  target: string,
-  type: string,
-  sid: string,
-  kind: string,
-  code?: string,
-  challenge: number = CHALLENGE_V1,
-): string {
+function isStringList(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every((item) => typeof item === 'string');
+}
+
+/** The declared set equals the issued one as a set: the order is the app's own business. */
+function sameSet(declared: readonly string[] | undefined, issued: readonly string[]): boolean {
+  if (!declared) return false;
+  const set = new Set(declared);
+  return set.size === issued.length && issued.every((key) => set.has(key));
+}
+
+/** What a data request envelope carries in meta besides the kind. */
+export interface RequestMetaExtra {
+  /** The request set (the app's sk-data-request and sk-data). */
+  fields?: readonly string[];
+  /** The code from the challenge (sk-data). */
+  code?: string;
+  /** Challenge version, when above 1. */
+  challenge?: number;
+}
+
+/** meta of data request envelopes: as loginMeta, plus kind and what the step adds. */
+export function requestMeta(target: string, type: string, sid: string, kind: string, extra: RequestMetaExtra = {}): string {
   const data: Record<string, unknown> = { target, v: SK_LOGIN_VERSION, sid, kind };
-  if (code !== undefined) data.code = code;
-  if (challenge > CHALLENGE_V1) data.challenge = challenge;
+  if (extra.fields) data.fields = extra.fields;
+  if (extra.code !== undefined) data.code = extra.code;
+  if (extra.challenge !== undefined && extra.challenge > CHALLENGE_V1) data.challenge = extra.challenge;
   return JSON.stringify({ type, data });
 }
 
-/** Step 3 text: a JSON object, keys from the kind dictionary, string values.
- *  Anything else is kind-mismatch; the content never reaches the error text. */
-function parseValues(text: string, kind: Kind, message: string): Record<string, string> {
-  const mismatch = () => new LoginError(400, 'kind-mismatch', message);
+/** Step 3 text: a JSON object, keys within the request set, string values.
+ *  A key outside the set is fields-mismatch, any other shape is
+ *  kind-mismatch; the content never reaches the error text. */
+function parseValues(text: string, fields: readonly string[], texts: Messages): Record<string, string> {
+  const mismatch = () => new LoginError(400, 'kind-mismatch', texts.kindMismatch);
   let parsed: unknown;
   try {
     parsed = JSON.parse(text);
@@ -363,10 +426,10 @@ function parseValues(text: string, kind: Kind, message: string): Record<string, 
     throw mismatch();
   }
   if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) throw mismatch();
-  const allowed: readonly string[] = KINDS[kind];
   const values: Record<string, string> = {};
   for (const [key, value] of Object.entries(parsed as Record<string, unknown>)) {
-    if (!allowed.includes(key) || typeof value !== 'string') throw mismatch();
+    if (!fields.includes(key)) throw new LoginError(400, 'fields-mismatch', texts.fieldsMismatch);
+    if (typeof value !== 'string') throw mismatch();
     values[key] = value;
   }
   return values;

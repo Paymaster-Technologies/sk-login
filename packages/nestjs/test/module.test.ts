@@ -5,6 +5,7 @@ import { Test } from '@nestjs/testing';
 import {
   type AccessDecision,
   decryptEnvelope,
+  defaultMessages,
   deriveIdentityKeys,
   encryptEnvelope,
   extractArmor,
@@ -262,11 +263,44 @@ describe('data requests (§ 4.6) over HTTP', () => {
       expect(target.body.requestUrl).toBe('https://api.example.com/sk/request');
 
       await http.post('/api/sk/request/init').send({ kind: 'card-details' }).expect(401);
-      await http.post('/api/sk/request/init').set('x-session', 'a').send({ kind: 'pin' }).expect(400);
+      const badKind = await http.post('/api/sk/request/init').set('x-session', 'a').send({ kind: 'pin' }).expect(400);
+      expect(badKind.body.error).toBe('bad-kind');
+      // The page may only narrow the request: no CVV, no empty set, no other shape.
+      for (const fields of [['pan', 'cvv'], [], 'pan']) {
+        const bad = await http.post('/api/sk/request/init').set('x-session', 'a').send({ kind: 'card-details', fields }).expect(400);
+        expect(bad.body.error).toBe('bad-fields');
+      }
+      const narrowed = await http
+        .post('/api/sk/request/init')
+        .set('x-session', 'a')
+        .send({ kind: 'personal-data', fields: ['email', 'name'] })
+        .expect(200);
+      expect(narrowed.body.fields).toEqual(['name', 'email']);
+      expect(new URL(narrowed.body.payloadUrl).searchParams.get('fields')).toBe('name,email');
+
       const init = await http.post('/api/sk/request/init').set('x-session', 'a').send({ kind: 'card-details' }).expect(200);
-      const { sid } = init.body;
+      const { sid, fields } = init.body;
       expect(new URL(init.body.payloadUrl).searchParams.get('kind')).toBe('card-details');
+      expect(new URL(init.body.payloadUrl).searchParams.has('fields')).toBe(false);
+      expect(fields).toEqual(['holder', 'pan', 'exp', 'billingAddress']);
       expect(init.body.qrSvg).toContain('<svg');
+
+      // An app build from before `fields` declares no set: refused before the
+      // challenge, with a text it will show as is (it asks to update).
+      const oldBuild = await http
+        .post('/sk/request')
+        .set('content-type', 'text/plain')
+        .set('accept-language', 'ru')
+        .send(
+          encryptEnvelope({
+            sender: phone,
+            recipientAddress: server.address,
+            plaintext: '',
+            meta: requestMeta(TARGET, 'sk-data-request', sid, 'card-details'),
+          }),
+        )
+        .expect(400);
+      expect(oldBuild.body).toEqual({ error: 'fields-mismatch', message: defaultMessages.ru.fieldsMismatch });
 
       const first = await http
         .post('/sk/request')
@@ -276,7 +310,7 @@ describe('data requests (§ 4.6) over HTTP', () => {
             sender: phone,
             recipientAddress: server.address,
             plaintext: '',
-            meta: requestMeta(TARGET, 'sk-data-request', sid, 'card-details'),
+            meta: requestMeta(TARGET, 'sk-data-request', sid, 'card-details', { fields }),
           }),
         )
         .expect(200);
@@ -285,7 +319,7 @@ describe('data requests (§ 4.6) over HTTP', () => {
       const status = await http.get(`/api/sk/request/status?sid=${sid}`).set('x-session', 'a').expect(200);
       expect(status.body.state).toBe('challenged');
 
-      const values = { holder: 'IVAN IVANOV', pan: '4111 1111 1111 1111', exp: '12/29', cvv: '123' };
+      const values = { holder: 'IVAN IVANOV', pan: '4111 1111 1111 1111', exp: '12/29' };
       await http
         .post('/sk/request')
         .set('content-type', 'text/plain')
@@ -294,7 +328,7 @@ describe('data requests (§ 4.6) over HTTP', () => {
             sender: phone,
             recipientAddress: server.address,
             plaintext: JSON.stringify(values),
-            meta: requestMeta(TARGET, 'sk-data', sid, 'card-details', code),
+            meta: requestMeta(TARGET, 'sk-data', sid, 'card-details', { fields, code }),
           }),
         )
         .expect(204);

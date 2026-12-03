@@ -7,7 +7,8 @@
 //                                    (to test manual entry)
 //   POST /demo/phone?sid=…&cancel=1  request + cancel
 //   POST /demo/phone-data?sid=…&kind=…  data request: sk-data-request, then sk-data
-//                                    with a sample record of that kind (&cancel=1 cancels)
+//                                    with a sample record of that kind (&cancel=1 cancels);
+//                                    &fields=k1,k2 as in the link when the page narrowed the request
 
 import { Controller, Inject, Post, Query, Res } from '@nestjs/common';
 import {
@@ -18,13 +19,15 @@ import {
   generateMnemonic,
   isKind,
   loginMeta,
+  requestFields,
   requestMeta,
 } from '@paymastech/sk-login-core';
 import { SkLoginService } from '@paymastech/sk-login-nestjs';
 
 const phone = deriveIdentityKeys(generateMnemonic());
 
-/** A sample vault record of each kind. */
+/** A sample vault record of each kind. The card keeps its CVV in the vault;
+ *  the app sends only the keys of the request set, and `cvv` is never one. */
 const samples: Record<string, Record<string, string>> = {
   'login-password': { site: 'example.com', login: 'ivan', password: 'p@ss-w0rd' },
   'card-details': { holder: 'IVAN IVANOV', pan: '4111 1111 1111 1111', exp: '12/29', cvv: '123' },
@@ -59,14 +62,24 @@ export class FakePhoneController {
   }
 
   @Post('phone-data')
-  async data(@Query('sid') sid: string, @Query('kind') kind: string, @Query('cancel') cancel: string | undefined, @Res() res: any) {
+  async data(
+    @Query('sid') sid: string,
+    @Query('kind') kind: string,
+    @Query('fields') asked: string | undefined,
+    @Query('cancel') cancel: string | undefined,
+    @Res() res: any,
+  ) {
     const target = this.sk.login.target;
     const to = this.sk.serverAddress;
-    const envelope = (type: string, plaintext: string, code?: string, challenge?: number) =>
-      encryptEnvelope({ sender: phone, recipientAddress: to, plaintext, meta: requestMeta(target, type, sid, kind, code, challenge) });
     try {
       if (!isKind(kind)) throw new Error('unknown kind');
-      const reply = await this.sk.handleDataEnvelope(envelope('sk-data-request', '', undefined, 2), 'ru');
+      // The request set as the app reads it from the link: `fields` or the
+      // whole dictionary. Both envelopes declare it in meta.
+      const fields = requestFields(kind, asked?.split(','));
+      if (!fields) throw new Error('unsupported fields');
+      const envelope = (type: string, plaintext: string, extra: { code?: string; challenge?: number } = {}) =>
+        encryptEnvelope({ sender: phone, recipientAddress: to, plaintext, meta: requestMeta(target, type, sid, kind, { fields, ...extra }) });
+      const reply = await this.sk.handleDataEnvelope(envelope('sk-data-request', '', { challenge: 2 }), 'ru');
       if (reply.kind !== 'challenge') throw new Error(reply.kind);
       const content = decryptEnvelope({ recipient: phone, armored: extractArmor(reply.armored) });
       const { code, items } = JSON.parse(content.text) as { code: string; items: unknown[] };
@@ -75,7 +88,8 @@ export class FakePhoneController {
         await this.sk.handleDataEnvelope(encryptEnvelope({ sender: phone, recipientAddress: to, plaintext: '', meta }), 'ru');
         return res.type('application/json').send(JSON.stringify({ cancelled: true, items }));
       }
-      await this.sk.handleDataEnvelope(envelope('sk-data', JSON.stringify(samples[kind]), code), 'ru');
+      const values = Object.fromEntries(fields.filter((key) => key in samples[kind]).map((key) => [key, samples[kind][key]]));
+      await this.sk.handleDataEnvelope(envelope('sk-data', JSON.stringify(values), { code }), 'ru');
       res.type('application/json').send(JSON.stringify({ sent: true, items, address: phone.address }));
     } catch (e) {
       res.status(400).type('application/json').send(JSON.stringify({ error: e instanceof Error ? e.message : String(e) }));

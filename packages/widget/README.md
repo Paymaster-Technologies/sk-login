@@ -52,6 +52,7 @@ const fill = mountSkRequest({
   onFilled: ({ kind, values, sender, filledAt }) => { form.pan.value = values.pan ?? ''; },
 });
 button.onclick = () => fill.open('card-details');   // 'login-password' | 'card-details' | 'personal-data'
+// only some fields of the kind: fill.open('personal-data', { fields: ['name', 'email'] })
 ```
 
 ## Options
@@ -164,8 +165,11 @@ root (`div.skl.skl-inline`), otherwise the `<dialog>`.
 | `onFilled({ kind, values, sender, filledAt })` | required | the record arrived; the popup is already closed |
 | `onUnauthorized()` | `location.reload()` | the server answered 401: the page session is gone |
 
-Returns `{ open(kind), close(), destroy(), element }`. The popup shows a
-one-paragraph introduction to Secret Keeper until the first scan from this
+Returns `{ open(kind, { fields }?), close(), destroy(), element }`. `fields`
+narrows the request to some keys of the kind dictionary (the server refuses
+a key outside it); without it the app is asked for the whole kind. The card
+CVV is never among the values: leave it an input the payer fills. The popup
+shows a one-paragraph introduction to Secret Keeper until the first scan from this
 browser (`localStorage` key `sk-intro-done`).
 
 ## Appearance

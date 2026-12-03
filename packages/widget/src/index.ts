@@ -28,6 +28,7 @@ export {
   type RequestInitResponse,
   type RequestTexts,
   type SkFilled,
+  type SkRequestOpenOptions,
   type SkRequestWidget,
   type SkRequestWidgetOptions,
 } from './request.js';

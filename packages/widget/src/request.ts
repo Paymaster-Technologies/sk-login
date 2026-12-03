@@ -6,6 +6,7 @@
 //
 //   const fill = mountSkRequest({ apiBase: '/api/sk', onFilled: ({ values }) => form.fill(values) });
 //   button.addEventListener('click', () => fill.open('card-details'));
+//   // only some fields of the kind: fill.open('personal-data', { fields: ['name', 'email'] })
 
 import {
   type Lang,
@@ -54,7 +55,14 @@ export const requestTexts: Record<Lang, RequestTexts> = {
 /** The module's `POST request/init` response. */
 export interface RequestInitResponse extends QrInit {
   kind: string;
+  /** The request set: the keys the app may send. */
+  fields: string[];
   payloadUrl: string;
+}
+
+export interface SkRequestOpenOptions {
+  /** Ask only for these keys of the kind dictionary; the whole dictionary without it. */
+  fields?: readonly string[];
 }
 
 export interface SkFilled {
@@ -74,8 +82,9 @@ export interface SkRequestWidgetOptions extends SheetOptions {
 }
 
 export interface SkRequestWidget {
-  /** Open the popup for a record kind (`login-password`, `card-details`, `personal-data`). */
-  open(kind: string): void;
+  /** Open the popup for a record kind (`login-password`, `card-details`,
+   *  `personal-data`), for the whole kind or for some of its fields. */
+  open(kind: string, request?: SkRequestOpenOptions): void;
   close(): void;
   destroy(): void;
   /** The dialog, or the inline root when `container` is set. */
@@ -120,6 +129,7 @@ export function mountSkRequest(options: SkRequestWidgetOptions): SkRequestWidget
   const intro = sheet.el('intro');
 
   let kind = '';
+  let fields: readonly string[] | undefined;
   let sid = '';
   let pollTimer: number | undefined;
   let generation = 0;
@@ -174,7 +184,7 @@ export function mountSkRequest(options: SkRequestWidgetOptions): SkRequestWidget
     }
   };
 
-  // A new request for the current kind: sid and QR from the server, polling every pollMs.
+  // A new request for the current kind and fields: sid and QR from the server, polling every pollMs.
   const start = async () => {
     sheet.stop();
     const mine = ++generation;
@@ -186,7 +196,7 @@ export function mountSkRequest(options: SkRequestWidgetOptions): SkRequestWidget
         sheet.fetchOpts({
           method: 'POST',
           headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ kind }),
+          body: JSON.stringify({ kind, fields }),
         }),
       );
       if (r.status === 401) return unauthorized();
@@ -203,9 +213,10 @@ export function mountSkRequest(options: SkRequestWidgetOptions): SkRequestWidget
   sheet.onRefresh(start);
 
   return {
-    open(next: string) {
+    open(next: string, request: SkRequestOpenOptions = {}) {
       if (sheet.isOpen()) return;
       kind = next;
+      fields = request.fields;
       sheet.open();
     },
     close: sheet.close,

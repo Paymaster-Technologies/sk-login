@@ -79,7 +79,8 @@ export type RefusalCode =
   | 'sid-expired'
   | 'code-invalid'
   | 'access-denied'
-  | 'kind-mismatch';
+  | 'kind-mismatch'
+  | 'fields-mismatch';
 
 /** Protocol error: HTTP status, reason code and user-facing text;
  *  `access-denied` also carries the service's refusal reason (for the browser). */

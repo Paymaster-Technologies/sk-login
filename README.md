@@ -53,8 +53,8 @@ of the [release](https://github.com/Paymaster-Technologies/sk-login/releases/lat
 (all three at once so that `core` resolves locally):
 
 ```bash
-R=https://github.com/Paymaster-Technologies/sk-login/releases/download/v0.6.4
-npm i $R/paymastech-sk-login-core-0.6.4.tgz $R/paymastech-sk-login-nestjs-0.6.4.tgz $R/paymastech-sk-login-widget-0.6.4.tgz
+R=https://github.com/Paymaster-Technologies/sk-login/releases/download/v0.7.0
+npm i $R/paymastech-sk-login-core-0.7.0.tgz $R/paymastech-sk-login-nestjs-0.7.0.tgz $R/paymastech-sk-login-widget-0.7.0.tgz
 ```
 
 ```ts
@@ -146,16 +146,40 @@ SkLoginModule.forRoot<User>({
 });
 ```
 
-This adds `POST request/init` (`{ kind }`), `GET request/status?sid=` and
-the app's endpoint `POST /sk/request` (`text/plain` envelopes
+This adds `POST request/init` (`{ kind, fields? }`), `GET request/status?sid=`
+and the app's endpoint `POST /sk/request` (`text/plain` envelopes
 `sk-data-request`, `sk-data`, `sk-data-cancel`); `GET target` gains
-`requestUrl`. Kinds and their fields:
+`requestUrl`. Kinds and their request dictionaries, the keys a site may
+receive:
 
-| Kind | Fields |
+| Kind | Request dictionary |
 | --- | --- |
 | `login-password` | `site`, `login`, `password` |
-| `card-details` | `holder`, `pan`, `exp`, `cvv`, `billingAddress` |
+| `card-details` | `holder`, `pan`, `exp`, `billingAddress` |
 | `personal-data` | `name`, `birthdate`, `phone`, `email`, `address` |
+
+**No CVV.** The card security code is not in the dictionary. The vault
+keeps it, but Secret Keeper never sends it to a site and nothing can ask
+for it: the payer types it on the page. A request confirmed by mistake
+therefore never hands over a complete set of card details. Keep the CVV an
+ordinary input next to the fields the app fills.
+
+**Asking for a part of a kind.** A site can narrow a request to the keys
+it needs, never widen it. `fields: ['name', 'email']` in `request/init`
+puts `&fields=name,email` into the link, and the consent screen of the app
+lists exactly those fields with their values. An empty list or a key
+outside the dictionary is refused (`400 { error: 'bad-fields' }`). Without
+`fields` the request set is the whole dictionary.
+
+The app declares the request set in the meta of both its envelopes, and
+the server checks it against the one issued for the sid: another set, or
+none at all, is refused with `fields-mismatch`, for the first envelope
+before any challenge is issued. An app build that predates `fields`
+declares nothing (it would send the whole former dictionary, the card with
+its CVV), so it is refused at that first step and its data never leaves
+the device; the refusal text asks the user to update the app. This makes
+0.7.0 a breaking upgrade for data requests: deploy it once the app release
+that declares the set has reached your users. Sign-in is not affected.
 
 Browser side, the second popup of the widget:
 
@@ -168,6 +192,7 @@ Browser side, the second popup of the widget:
     onCancelled: () => {},
   });
   document.getElementById('fill').onclick = () => fill.open('card-details');
+  // only a part of the kind: fill.open('personal-data', { fields: ['name', 'email'] })
 </script>
 ```
 
@@ -182,8 +207,9 @@ reload by default).
 
 The QR (and the "Sign in with the app" link) is
 `https://secretkeeper.net/auth?v=1&sid=…&site=<host>&address=<sk1…>`
-(`/request?…&kind=…` for a data request). The app reads only `v`, `sid`,
-`site`, `address` (and `kind`):
+(`/request?…&kind=…`, plus `&fields=…` for a narrowed one, for a data
+request). The app reads only `v`, `sid`, `site`, `address` (and `kind`,
+`fields`):
 
 - `site` is your public host, exactly what `target.site` is set to: bare
   ASCII, lower-case, no scheme, port or path (an IDN host in punycode). The
@@ -248,7 +274,7 @@ The page's routes live under the prefix `api/sk` (`routePrefix` in
 | `GET status?sid=` | browser | | `{ state, expiresInMs? }` for `new` and `challenged` (the time left by the server clock; the widget's countdown follows it), `{ state, reason?, message? }` for `denied`, `{ state, ...extra }` for `authenticated`, `{ state }` for `cancelled` and `expired` |
 | `POST code` | browser | `{ sid, code }` | `{ ok: true, ...extra }`, `403 { denied: true, reason, message }` or `4xx { error, message }` |
 | `GET target` | humans, agents | | `{ id, site?, v, url, requestUrl?, serverAddress, checkDigits }` |
-| `POST request/init` | browser | `{ kind }` | `{ sid, kind, payloadUrl, schemeUrl, expiresAt, ttlMs, expiresInMs, qrSvg? }`, `401 { error: 'unauthorized' }`, `400 { error: 'bad-kind' }`; with `dataRequest` only |
+| `POST request/init` | browser | `{ kind, fields? }` | `{ sid, kind, fields, payloadUrl, schemeUrl, expiresAt, ttlMs, expiresInMs, qrSvg? }` (`fields` is the request set: the asked keys in dictionary order, or the whole dictionary), `401 { error: 'unauthorized' }`, `400 { error: 'bad-kind' }`, `400 { error: 'bad-fields' }`; with `dataRequest` only |
 | `GET request/status?sid=` | browser | | `{ state, expiresInMs }` for `new` and `challenged`, `{ state }` for `cancelled` and `expired`, `{ state: 'filled', values, sender, filledAt }`; with `dataRequest` only |
 | `POST login`, `POST data` | older app builds | as `/sk/login` and `/sk/request` | aliases from the time the endpoints were per-service entries in the app |
 
@@ -264,7 +290,8 @@ Without `dataRequest` these routes answer `404 { error: 'not-configured' }`.
 | `sid-expired` | 404 | the sid is not found or has expired (2 minutes by default) |
 | `code-invalid` | 400 / 410 | the code did not match; after 5 attempts the request is closed (410) |
 | `access-denied` | 403 | `access` returned `denied`; `reason` carries its reason |
-| `kind-mismatch` | 400 | (data request) the app sent a record of another kind than the one requested |
+| `kind-mismatch` | 400 | (data request) the app sent a record of another kind than the one requested, or values that are not a JSON object of strings |
+| `fields-mismatch` | 400 | (data request) the app declared another set of fields than the one requested or none at all (an app build that predates `fields`), or sent a value outside the set, the CVV included |
 
 Flow: the browser calls `init`, draws a QR with `payloadUrl`, polls
 `status` every 2 s. The app scans the QR, sends an `sk-login` envelope to

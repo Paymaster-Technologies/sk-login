@@ -3,7 +3,8 @@
 A minimal NestJS application with `SkLoginModule` and the widget: a page
 with a "Sign in" button, an in-memory cookie session, `GET /me`, `GET /logout`,
 and, once signed in, a card form with "Fill from Secret Keeper" (a data
-request, protocol § 4.6).
+request, protocol § 4.6). The CVV field stays empty: the app never sends
+it, the payer types it.
 
 ```bash
 npm i && npm run build          # from the repository root
@@ -22,4 +23,6 @@ curl -X POST 'http://localhost:3000/demo/phone?sid=…&cancel=1'  # request + ca
 # data request: open "Fill from Secret Keeper", take the sid from the "Send from the app" link, then
 curl -X POST 'http://localhost:3000/demo/phone-data?sid=…&kind=card-details'           # sends a sample card
 curl -X POST 'http://localhost:3000/demo/phone-data?sid=…&kind=card-details&cancel=1'  # declines in the app
+# a narrowed request (the link carries `fields=`): pass the same set
+curl -X POST 'http://localhost:3000/demo/phone-data?sid=…&kind=personal-data&fields=name,email'
 ```

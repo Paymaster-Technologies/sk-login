@@ -53,8 +53,8 @@ of the [release](https://github.com/Paymaster-Technologies/sk-login/releases/lat
 (all three at once so that `core` resolves locally):
 
 ```bash
-R=https://github.com/Paymaster-Technologies/sk-login/releases/download/v0.7.1
-npm i $R/paymastech-sk-login-core-0.7.1.tgz $R/paymastech-sk-login-nestjs-0.7.1.tgz $R/paymastech-sk-login-widget-0.7.1.tgz
+R=https://github.com/Paymaster-Technologies/sk-login/releases/download/v0.7.2
+npm i $R/paymastech-sk-login-core-0.7.2.tgz $R/paymastech-sk-login-nestjs-0.7.2.tgz $R/paymastech-sk-login-widget-0.7.2.tgz
 ```
 
 ```ts
@@ -169,9 +169,9 @@ input next to the fields the app fills.
 **Asking for a part of a kind.** A site can narrow a request to the keys
 it needs, never widen it. `fields: ['name', 'email']` in `request/init`
 puts `&fields=name,email` into the link, and the consent screen of the app
-lists exactly those fields with their values. An empty list or a key
-outside the dictionary is refused (`400 { error: 'bad-fields' }`). Without
-`fields` the request set is the whole dictionary.
+lists exactly those fields with their values. A key outside the dictionary
+is refused (`400 { error: 'bad-fields' }`). Without `fields`, or with an
+empty list, the request set is the whole dictionary.
 
 The server takes from the app's answer only the keys of the request set
 issued for the sid and ignores everything else. The app declares the set it

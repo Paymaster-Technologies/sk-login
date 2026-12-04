@@ -78,14 +78,16 @@ export function isKind(value: unknown): value is Kind {
 
 /**
  * The request set for `kind`: the whole dictionary, or the keys the site
- * asked for, in dictionary order. `undefined` when `asked` is not a list,
- * is empty or names a key outside the dictionary (`cvv` included): the
+ * asked for, in dictionary order. No list and an empty list both mean the
+ * whole dictionary: the site narrowed nothing. `undefined` when `asked` is
+ * not a list or names a key outside the dictionary (`cvv` included): the
  * protocol does not hand that over, and the app refuses such a link.
  */
 export function requestFields(kind: Kind, asked?: unknown): string[] | undefined {
   const dictionary: readonly string[] = KINDS[kind];
   if (asked === undefined) return [...dictionary];
-  if (!Array.isArray(asked) || asked.length === 0 || !asked.every((key) => dictionary.includes(key))) return undefined;
+  if (!Array.isArray(asked) || !asked.every((key) => dictionary.includes(key))) return undefined;
+  if (asked.length === 0) return [...dictionary];
   return dictionary.filter((key) => asked.includes(key));
 }
 
@@ -184,22 +186,23 @@ export class SkDataRequest {
 
   /** Step 1: a new request for a record of `kind` from the session `owner`;
    *  `ctx` is the browser that opened it (challenge v2). `fields` narrows
-   *  the request to some keys of the kind dictionary; an empty list or a
-   *  key outside the dictionary throws. */
+   *  the request to some keys of the kind dictionary; an empty list is the
+   *  whole dictionary, a key outside the dictionary throws. */
   async init(kind: Kind, owner: string, ctx?: RequestContext, fields?: readonly string[]): Promise<DataRequestInit> {
     const set = requestFields(kind, fields);
     if (!set) {
       throw new Error(
-        `sk-login: \`fields\` must be a non-empty list of keys from the ${kind} dictionary (${KINDS[kind].join(', ')}), got ${JSON.stringify(fields)}`,
+        `sk-login: \`fields\` must be a list of keys from the ${kind} dictionary (${KINDS[kind].join(', ')}), got ${JSON.stringify(fields)}`,
       );
     }
     const sid = randomBytes(24).toString('base64url');
     const createdAt = this.now();
     const expiresAt = createdAt + this.ttlMs;
     await this.save({ sid, kind, fields: set, owner, createdAt, expiresAt, state: 'new', ctx, codeAttempts: 0 });
-    // The link names the set only when the site narrowed it. Commas stay
-    // literal, as the protocol writes them: the QR is smaller.
-    const params = this.service.query(sid, this.identity.address, fields ? { kind, fields: set.join(',') } : { kind });
+    // The link names the set only when the site listed keys (an empty list
+    // narrows nothing). Commas stay literal, as the protocol writes them:
+    // the QR is smaller.
+    const params = this.service.query(sid, this.identity.address, fields?.length ? { kind, fields: set.join(',') } : { kind });
     const query = String(params).replace(/%2C/g, ',');
     return {
       sid,

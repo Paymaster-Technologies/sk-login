@@ -140,11 +140,12 @@ export function createSkLoginController(prefix: string): Type<unknown> {
       if (!owner) return json(res, 401, { error: 'unauthorized' });
       const { kind, fields } = (payload ?? {}) as { kind?: unknown; fields?: unknown };
       if (!isKind(kind)) return json(res, 400, { error: 'bad-kind' });
-      // The page may narrow the request to some keys of the kind dictionary, nothing else.
+      // The page may narrow the request to some keys of the kind dictionary,
+      // nothing else; no list or an empty one asks for the whole dictionary.
       const set = requestFields(kind, fields);
       if (!set) return json(res, 400, { error: 'bad-fields' });
       const ctx = contextFromHeaders((n) => req.headers?.[n], remoteAddress(req), this.options.trustProxy !== false);
-      json(res, 200, await this.sk.initRequest(kind, owner, ctx, fields === undefined ? undefined : set));
+      json(res, 200, await this.sk.initRequest(kind, owner, ctx, Array.isArray(fields) && fields.length ? set : undefined));
     }
 
     @Get(p('request/status'))

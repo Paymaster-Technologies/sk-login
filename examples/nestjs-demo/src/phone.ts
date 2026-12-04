@@ -73,9 +73,10 @@ export class FakePhoneController {
     const to = this.sk.serverAddress;
     try {
       if (!isKind(kind)) throw new Error('unknown kind');
-      // The request set as the app reads it from the link: `fields` or the
-      // whole dictionary. Both envelopes declare it in meta.
-      const fields = requestFields(kind, asked?.split(','));
+      // The request set as the app reads it from the link: `fields` or,
+      // without it or with an empty value, the whole dictionary. Both
+      // envelopes declare it in meta.
+      const fields = requestFields(kind, asked ? asked.split(',') : undefined);
       if (!fields) throw new Error('unsupported fields');
       const envelope = (type: string, plaintext: string, extra: { code?: string; challenge?: number } = {}) =>
         encryptEnvelope({ sender: phone, recipientAddress: to, plaintext, meta: requestMeta(target, type, sid, kind, { fields, ...extra }) });

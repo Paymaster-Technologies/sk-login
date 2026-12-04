@@ -49,7 +49,7 @@ const data = new SkDataRequest({ identity, site: 'example.com' });
 
 // POST request/init (browser, signed in): the owner is the page session, only it gets the values
 const init = await data.init('card-details', ownerKey(sessionToken), ctx);   // { sid, kind, fields, payloadUrl, schemeUrl, expiresAt, ttlMs }
-// only a part of the kind dictionary (never the CVV: it is not in it); an empty list or a foreign key throws
+// only a part of the kind dictionary (never the CVV: it is not in it); a foreign key throws, an empty list is the whole dictionary
 const part = await data.init('personal-data', ownerKey(sessionToken), ctx, ['name', 'email']);
 
 // POST data (phone, text/plain): sk-data-request -> challenge envelope, sk-data / sk-data-cancel -> 204

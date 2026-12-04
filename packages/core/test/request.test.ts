@@ -153,13 +153,20 @@ describe('data request flow', () => {
     expect(new URL(all.payloadUrl).searchParams.get('fields')).toBe('site,login,password');
   });
 
-  it('refuses to open a request for an empty set or a key outside the dictionary', async () => {
-    for (const fields of [[], ['cvv'], ['pan', 'cvv'], ['name']]) {
-      await expect(sk.init('card-details', owner, undefined, fields)).rejects.toThrow(/`fields` must be a non-empty list/);
+  it('refuses to open a request for a key outside the dictionary', async () => {
+    for (const fields of [['cvv'], ['pan', 'cvv'], ['name']]) {
+      await expect(sk.init('card-details', owner, undefined, fields)).rejects.toThrow(/`fields` must be a list of keys/);
     }
     expect(requestFields('card-details')).toEqual(['holder', 'pan', 'exp', 'billingAddress']);
     expect(requestFields('card-details', ['exp', 'pan'])).toEqual(['pan', 'exp']);
-    for (const asked of [[], ['cvv'], 'pan', null, [1]]) expect(requestFields('card-details', asked)).toBeUndefined();
+    for (const asked of [['cvv'], 'pan', null, [1]]) expect(requestFields('card-details', asked)).toBeUndefined();
+  });
+
+  it('an empty list narrows nothing: the whole dictionary, no fields in the link', async () => {
+    expect(requestFields('card-details', [])).toEqual(['holder', 'pan', 'exp', 'billingAddress']);
+    const init = await sk.init('card-details', owner, undefined, []);
+    expect(init.fields).toEqual(['holder', 'pan', 'exp', 'billingAddress']);
+    expect(new URL(init.payloadUrl).searchParams.has('fields')).toBe(false);
   });
 
   it('legacyTargets: the old embedded id in meta is accepted during the transition', async () => {

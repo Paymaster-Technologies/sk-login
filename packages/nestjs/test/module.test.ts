@@ -264,11 +264,15 @@ describe('data requests (§ 4.6) over HTTP', () => {
       await http.post('/api/sk/request/init').send({ kind: 'card-details' }).expect(401);
       const badKind = await http.post('/api/sk/request/init').set('x-session', 'a').send({ kind: 'pin' }).expect(400);
       expect(badKind.body.error).toBe('bad-kind');
-      // The page may only narrow the request: no CVV, no empty set, no other shape.
-      for (const fields of [['pan', 'cvv'], [], 'pan']) {
+      // The page may only narrow the request: no CVV, no other shape.
+      for (const fields of [['pan', 'cvv'], 'pan']) {
         const bad = await http.post('/api/sk/request/init').set('x-session', 'a').send({ kind: 'card-details', fields }).expect(400);
         expect(bad.body.error).toBe('bad-fields');
       }
+      // An empty list is not an error: the whole dictionary, as without `fields`.
+      const empty = await http.post('/api/sk/request/init').set('x-session', 'a').send({ kind: 'card-details', fields: [] }).expect(200);
+      expect(empty.body.fields).toEqual(['holder', 'pan', 'exp', 'billingAddress']);
+      expect(new URL(empty.body.payloadUrl).searchParams.has('fields')).toBe(false);
       const narrowed = await http
         .post('/api/sk/request/init')
         .set('x-session', 'a')

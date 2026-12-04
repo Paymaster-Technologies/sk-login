@@ -15,13 +15,14 @@
 //   2. The app POSTs an sk-data-request envelope (empty text, meta.data
 //      {target, v, sid, kind, fields}) to the data endpoint. The decrypt
 //      authenticates the address; `fields` is the request set as the app
-//      understood it and must equal the one issued for the sid. The reply
+//      understood it, the server does not check it. The reply
 //      is an sk-data-challenge envelope with a one-time code (challenge v2
 //      with the browser context when the app asks for it, as in sign-in).
 //   3. The app POSTs an sk-data envelope: the code in meta.data.code, the
-//      same `fields`, the field values as JSON in text. Code matched, keys
-//      within the request set: the values wait in memory, state filled,
-//      reply 204. A refusal is a 4xx JSON {error, message} as in sign-in.
+//      same `fields`, the field values as JSON in text. Code matched: the
+//      values of the keys issued for the sid wait in memory (any other key
+//      in the text is ignored, the card CVV of older app builds included),
+//      state filled, reply 204. A refusal is a 4xx JSON {error, message} as in sign-in.
 //   4. The page polls: on filled it receives the values once (the request
 //      moves to used and is wiped); another session never sees the request.
 //   "Cancel" on the confirmation sheet: an sk-data-cancel envelope (empty
@@ -122,7 +123,7 @@ export interface SkDataRequestOptions extends ServiceOptions {
   /** Context lines for challenge v2; by default IP, browser and OS, plus "Location" with `geo`. */
   describe?: Describe;
   geo?: GeoLookup;
-  /** Text overrides (kind and fields mismatch, context labels). */
+  /** Text overrides (kind mismatch, context labels). */
   messages?: Partial<Record<Lang, Partial<Messages>>>;
   now?: () => number;
 }
@@ -251,12 +252,10 @@ export class SkDataRequest {
     // The app does not show the kind-mismatch text (it has its own "refresh
     // the QR"), but it goes out in the request language like other refusals.
     if (meta.kind !== entry.kind) throw new LoginError(400, 'kind-mismatch', texts.kindMismatch);
-    // The set the app declares must be the one issued for the sid, in both
-    // envelopes. A build that declares none does not know the `fields`
-    // parameter and would send the whole former dictionary, the card with
-    // its CVV: refused here, before the challenge, its data never leaves
-    // the device. Such a build is also the one that shows this text.
-    if (!sameSet(meta.fields, entry.fields)) throw new LoginError(400, 'fields-mismatch', texts.fieldsMismatch);
+    // The set the app declares in meta (`fields`) is not checked: the server
+    // takes from the values only the keys it issued for the sid and ignores
+    // the rest (parseValues). So an app build that predates `fields` and
+    // sends the whole former dictionary still works.
 
     if (meta.type === 'sk-data-request') {
       if (entry.state !== 'new') {
@@ -350,7 +349,7 @@ export class SkDataRequest {
     }
     const meta = parsed as {
       type?: unknown;
-      data?: { target?: unknown; v?: unknown; sid?: unknown; kind?: unknown; fields?: unknown; code?: unknown; challenge?: unknown };
+      data?: { target?: unknown; v?: unknown; sid?: unknown; kind?: unknown; code?: unknown; challenge?: unknown };
     };
     if (typeof meta?.type !== 'string' || typeof meta.data?.sid !== 'string') {
       throw new LoginError(400, 'bad-meta', 'envelope meta lacks type or sid');
@@ -365,7 +364,6 @@ export class SkDataRequest {
       type: meta.type,
       sid: meta.data.sid,
       kind: typeof meta.data.kind === 'string' ? meta.data.kind : undefined,
-      fields: isStringList(meta.data.fields) ? meta.data.fields : undefined,
       code: typeof meta.data.code === 'string' ? meta.data.code : undefined,
       challenge: challengeVersion(meta.data.challenge),
     };
@@ -377,27 +375,15 @@ interface RequestMeta {
   sid: string;
   /** Absent only in sk-data-cancel: the cancel refers to the sid, not to a record type. */
   kind?: string;
-  /** The request set the app declares; absent in sk-data-cancel and in builds that do not know `fields`. */
-  fields?: string[];
   code?: string;
   /** Challenge version the app understands (no field means 1). */
   challenge: number;
 }
 
-function isStringList(value: unknown): value is string[] {
-  return Array.isArray(value) && value.every((item) => typeof item === 'string');
-}
-
-/** The declared set equals the issued one as a set: the order is the app's own business. */
-function sameSet(declared: readonly string[] | undefined, issued: readonly string[]): boolean {
-  if (!declared) return false;
-  const set = new Set(declared);
-  return set.size === issued.length && issued.every((key) => set.has(key));
-}
-
 /** What a data request envelope carries in meta besides the kind. */
 export interface RequestMetaExtra {
-  /** The request set (the app's sk-data-request and sk-data). */
+  /** The request set as the app understood it (its sk-data-request and
+   *  sk-data). The server does not check it. */
   fields?: readonly string[];
   /** The code from the challenge (sk-data). */
   code?: string;
@@ -414,9 +400,10 @@ export function requestMeta(target: string, type: string, sid: string, kind: str
   return JSON.stringify({ type, data });
 }
 
-/** Step 3 text: a JSON object, keys within the request set, string values.
- *  A key outside the set is fields-mismatch, any other shape is
- *  kind-mismatch; the content never reaches the error text. */
+/** Step 3 text: a JSON object with string values. Only the keys of the
+ *  request set are taken; any other key is ignored, whatever its value (an
+ *  older app build sends the whole record, the card with its CVV). Another
+ *  shape is kind-mismatch; the content never reaches the error text. */
 function parseValues(text: string, fields: readonly string[], texts: Messages): Record<string, string> {
   const mismatch = () => new LoginError(400, 'kind-mismatch', texts.kindMismatch);
   let parsed: unknown;
@@ -428,7 +415,7 @@ function parseValues(text: string, fields: readonly string[], texts: Messages): 
   if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) throw mismatch();
   const values: Record<string, string> = {};
   for (const [key, value] of Object.entries(parsed as Record<string, unknown>)) {
-    if (!fields.includes(key)) throw new LoginError(400, 'fields-mismatch', texts.fieldsMismatch);
+    if (!fields.includes(key)) continue;
     if (typeof value !== 'string') throw mismatch();
     values[key] = value;
   }

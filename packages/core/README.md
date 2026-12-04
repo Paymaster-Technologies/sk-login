@@ -60,10 +60,10 @@ const poll = await data.poll(sid, ownerKey(sessionToken));   // { state } | { st
 ```
 
 `poll` returns the values once and wipes them; a sid asked by another owner
-answers `expired`. The app must declare the request set (`fields`) in the
-meta of both its envelopes; another set or none is `fields-mismatch`, so an
-app build that predates `fields` is refused before the challenge. See "Data
-request" in the repository README before upgrading from 0.6.
+answers `expired`. Only the keys of the request set issued for the sid are
+taken from the app's answer; any other key is ignored, so an app build that
+predates `fields` and sends the whole record keeps working. See "Data
+request" in the repository README.
 
 Exports: `SkLogin`, `SkDataRequest`, `LoginError`, `MemoryPendingStore`,
 `MemorySidStore`, `PendingStore`, `DataRequestStore`, `SidStore` (for Redis),

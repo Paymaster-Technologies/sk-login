@@ -32,7 +32,7 @@ const whole = (kind: string): readonly string[] | undefined => (isKind(kind) ? K
 // Fake app: sk-data-request, challenge parsing, sk-data with the code in
 // meta and the values as JSON in text (protocol § 4.6). Both of its
 // envelopes declare the request set (`fields`) as the app read it from
-// the link.
+// the link; the server does not check the declaration.
 class FakeApp {
   constructor(
     readonly keys: IdentityKeys,
@@ -214,49 +214,46 @@ describe('data request flow', () => {
     expect(await sk.poll(sid, owner)).toMatchObject({ state: 'filled', values });
   });
 
-  it('refuses a request that declares no set or another one, before the challenge', async () => {
+  it('serves an app build that declares no set and sends the whole record: the rest is ignored', async () => {
     const { sid } = await sk.init('card-details', owner, undefined, ['pan', 'exp']);
-    const refused = (envelope: string) => failsWith(() => sk.handleEnvelope(envelope, 'ru'), 400, 'fields-mismatch');
-    // A build from before `fields` would send the whole former dictionary, CVV included.
-    const err = await refused(app.oldRequest(sid, 'card-details'));
-    expect(err.message).toBe(defaultMessages.ru.fieldsMismatch);
-    // The whole dictionary instead of the narrowed set, a part of it, an extra key, not a list of strings.
-    await refused(app.request(sid, 'card-details'));
-    await refused(app.request(sid, 'card-details', ['pan']));
-    await refused(app.request(sid, 'card-details', ['pan', 'exp', 'cvv']));
-    await refused(app.raw('sk-data-request', { sid, kind: 'card-details', fields: 'pan,exp' }));
-    await refused(app.raw('sk-data-request', { sid, kind: 'card-details', fields: ['pan', 1] }));
-    // No challenge was issued: the request still waits for the right app.
-    expect((await sk.poll(sid, owner)).state).toBe('new');
-    // And the other way round: a narrowed set for a request that asked for the whole dictionary.
-    const all = await sk.init('card-details', owner);
-    await refused(app.request(all.sid, 'card-details', ['pan', 'exp']));
-    expect((await sk.poll(all.sid, owner)).state).toBe('new');
+    // A build from before `fields` does not read the parameter of the link:
+    // no set in meta, the whole former dictionary in the values, the CVV included.
+    const reply = await sk.handleEnvelope(app.oldRequest(sid, 'card-details'));
+    expect(reply.kind).toBe('challenge');
+    const code = app.codeFrom((reply as { armored: string }).armored, sid, 'card-details');
+    const sample = samples['card-details'];
+    const record = { ...sample, cvv: '123', billingAddress: 'Lenina 1' };
+    await sk.handleEnvelope(app.raw('sk-data', { sid, kind: 'card-details', code }, JSON.stringify(record)));
+    const filled = await sk.poll(sid, owner);
+    expect(filled.state).toBe('filled');
+    // Exactly the two requested keys: the holder, the address and the CVV are dropped.
+    expect((filled as { values: unknown }).values).toEqual({ pan: sample.pan, exp: sample.exp });
   });
 
-  it('refuses data that declares no set or another one, or carries a key outside the set', async () => {
-    const { sid, fields } = await sk.init('personal-data', owner, undefined, ['name', 'email']);
-    const code = await challenge(sid, 'personal-data', fields);
-    const refused = (envelope: string) => failsWith(() => sk.handleEnvelope(envelope), 400, 'fields-mismatch');
-    const values = { name: 'Ivan Ivanov', email: 'ivan@example.com' };
-    await refused(app.raw('sk-data', { sid, kind: 'personal-data', code }, JSON.stringify(values)));
-    await refused(app.data(sid, 'personal-data', code, values));
-    // The declared set is right, the values are wider: `phone` is in the dictionary but was not asked for.
-    await refused(app.data(sid, 'personal-data', code, { ...values, phone: '+7 900 000-00-00' }, fields));
-    // None of this burns the code: the right envelope goes through.
-    expect((await sk.poll(sid, owner)).state).toBe('challenged');
-    await sk.handleEnvelope(app.data(sid, 'personal-data', code, values, fields));
-    expect((await sk.poll(sid, owner)).state).toBe('filled');
+  it('does not check the set the app declares: it takes the keys it asked for', async () => {
+    const { sid } = await sk.init('personal-data', owner, undefined, ['name', 'email']);
+    // The whole dictionary declared and sent for a narrowed request.
+    const code = await challenge(sid, 'personal-data', KINDS['personal-data']);
+    await sk.handleEnvelope(app.data(sid, 'personal-data', code, samples['personal-data'], KINDS['personal-data']));
+    const { name, email } = samples['personal-data'];
+    const filled = await sk.poll(sid, owner);
+    expect(filled).toMatchObject({ state: 'filled' });
+    expect((filled as { values: unknown }).values).toEqual({ name, email });
+    // A declaration that is not a list of strings is ignored as well.
+    const other = await sk.init('personal-data', owner);
+    const odd = await sk.handleEnvelope(app.raw('sk-data-request', { sid: other.sid, kind: 'personal-data', fields: 'name,email' }));
+    expect(odd.kind).toBe('challenge');
   });
 
-  it('never accepts the card CVV, declared or not', async () => {
-    const { sid } = await sk.init('card-details', owner);
-    const code = await challenge(sid, 'card-details');
+  it('never hands the card CVV to the page, declared or not', async () => {
     const card = { ...samples['card-details'], cvv: '123' };
-    await failsWith(() => sk.handleEnvelope(app.data(sid, 'card-details', code, card)), 400, 'fields-mismatch');
-    const declared = [...KINDS['card-details'], 'cvv'];
-    await failsWith(() => sk.handleEnvelope(app.data(sid, 'card-details', code, card, declared)), 400, 'fields-mismatch');
-    expect((await sk.poll(sid, owner)).state).toBe('challenged');
+    for (const declared of [undefined, [...KINDS['card-details'], 'cvv']]) {
+      const { sid } = await sk.init('card-details', owner);
+      const code = await challenge(sid, 'card-details');
+      await sk.handleEnvelope(app.data(sid, 'card-details', code, card, declared));
+      const filled = await sk.poll(sid, owner);
+      expect((filled as { values: unknown }).values).toEqual(samples['card-details']);
+    }
   });
 
   it('rejects data without a preceding request', async () => {
@@ -308,11 +305,10 @@ describe('data request flow', () => {
     );
   });
 
-  it('rejects values outside the kind dictionary, non-strings and non-JSON', async () => {
+  it('rejects non-string values of the requested keys and non-JSON', async () => {
     const { sid } = await sk.init('card-details', owner);
     const code = await challenge(sid, 'card-details');
     const bad = (values: unknown) => () => sk.handleEnvelope(app.data(sid, 'card-details', code, values));
-    await failsWith(bad({ ...samples['card-details'], pin: '1234' }), 400, 'fields-mismatch');
     await failsWith(bad({ pan: 4111 }), 400, 'kind-mismatch');
     await failsWith(bad('not json'), 400, 'kind-mismatch');
     await failsWith(bad(['a']), 400, 'kind-mismatch');

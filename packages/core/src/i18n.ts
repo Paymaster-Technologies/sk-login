@@ -16,7 +16,6 @@ export interface Messages {
    *  fields or declared another one. Current app builds show their own
    *  text for this refusal; this one is read by a build from before
    *  `fields`, so it asks to update. */
-  fieldsMismatch: string;
   /** Request context (challenge v2). */
   from: string;
   ip: string;
@@ -28,7 +27,6 @@ export const defaultMessages: Record<Lang, Messages> = {
   ru: {
     accessDenied: 'Вход подтверждён, доступ пока не открыт. Если вас здесь ждут, следующий вход пройдёт.',
     kindMismatch: 'Сайт запрашивал другой тип данных. Обновите QR-код и попробуйте ещё раз.',
-    fieldsMismatch: 'Обновите Secret Keeper: эта версия приложения не может передать данные этому сайту.',
     from: 'Откуда',
     ip: 'IP-адрес',
     browser: 'Браузер',
@@ -37,7 +35,6 @@ export const defaultMessages: Record<Lang, Messages> = {
   en: {
     accessDenied: 'Sign-in confirmed, but access is not open yet. If you are expected here, your next sign-in will go through.',
     kindMismatch: 'The site asked for a different kind of data. Refresh the QR code and try again.',
-    fieldsMismatch: 'Update Secret Keeper: this version of the app cannot send data to this site.',
     from: 'Location',
     ip: 'IP address',
     browser: 'Browser',

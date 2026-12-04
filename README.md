@@ -53,8 +53,8 @@ of the [release](https://github.com/Paymaster-Technologies/sk-login/releases/lat
 (all three at once so that `core` resolves locally):
 
 ```bash
-R=https://github.com/Paymaster-Technologies/sk-login/releases/download/v0.7.0
-npm i $R/paymastech-sk-login-core-0.7.0.tgz $R/paymastech-sk-login-nestjs-0.7.0.tgz $R/paymastech-sk-login-widget-0.7.0.tgz
+R=https://github.com/Paymaster-Technologies/sk-login/releases/download/v0.7.1
+npm i $R/paymastech-sk-login-core-0.7.1.tgz $R/paymastech-sk-login-nestjs-0.7.1.tgz $R/paymastech-sk-login-widget-0.7.1.tgz
 ```
 
 ```ts
@@ -159,10 +159,12 @@ receive:
 | `personal-data` | `name`, `birthdate`, `phone`, `email`, `address` |
 
 **No CVV.** The card security code is not in the dictionary. The vault
-keeps it, but Secret Keeper never sends it to a site and nothing can ask
-for it: the payer types it on the page. A request confirmed by mistake
-therefore never hands over a complete set of card details. Keep the CVV an
-ordinary input next to the fields the app fills.
+keeps it, but nothing can ask for it and the page never receives it: the
+payer types it on the page. Current Secret Keeper builds do not send it at
+all; an older build sends the whole card, and the server drops the CVV
+before the values reach the page. A request confirmed by mistake therefore
+never hands over a complete set of card details. Keep the CVV an ordinary
+input next to the fields the app fills.
 
 **Asking for a part of a kind.** A site can narrow a request to the keys
 it needs, never widen it. `fields: ['name', 'email']` in `request/init`
@@ -171,15 +173,12 @@ lists exactly those fields with their values. An empty list or a key
 outside the dictionary is refused (`400 { error: 'bad-fields' }`). Without
 `fields` the request set is the whole dictionary.
 
-The app declares the request set in the meta of both its envelopes, and
-the server checks it against the one issued for the sid: another set, or
-none at all, is refused with `fields-mismatch`, for the first envelope
-before any challenge is issued. An app build that predates `fields`
-declares nothing (it would send the whole former dictionary, the card with
-its CVV), so it is refused at that first step and its data never leaves
-the device; the refusal text asks the user to update the app. This makes
-0.7.0 a breaking upgrade for data requests: deploy it once the app release
-that declares the set has reached your users. Sign-in is not affected.
+The server takes from the app's answer only the keys of the request set
+issued for the sid and ignores everything else. The app declares the set it
+understood in the meta of its envelopes (`fields`), but the server does not
+check that declaration. So an app build that predates `fields` keeps
+working: it sends the whole record, the card with its CVV, and the server
+drops what it did not ask for before the values reach the page.
 
 Browser side, the second popup of the widget:
 
@@ -291,7 +290,6 @@ Without `dataRequest` these routes answer `404 { error: 'not-configured' }`.
 | `code-invalid` | 400 / 410 | the code did not match; after 5 attempts the request is closed (410) |
 | `access-denied` | 403 | `access` returned `denied`; `reason` carries its reason |
 | `kind-mismatch` | 400 | (data request) the app sent a record of another kind than the one requested, or values that are not a JSON object of strings |
-| `fields-mismatch` | 400 | (data request) the app declared another set of fields than the one requested or none at all (an app build that predates `fields`), or sent a value outside the set, the CVV included |
 
 Flow: the browser calls `init`, draws a QR with `payloadUrl`, polls
 `status` every 2 s. The app scans the QR, sends an `sk-login` envelope to

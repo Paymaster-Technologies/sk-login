@@ -3,8 +3,8 @@
 A minimal NestJS application with `SkLoginModule` and the widget: a page
 with a "Sign in" button, an in-memory cookie session, `GET /me`, `GET /logout`,
 and, once signed in, a card form with "Fill from Secret Keeper" (a data
-request, protocol § 4.6). The CVV field stays empty: the app never sends
-it, the payer types it.
+request, protocol § 4.6). The CVV field stays empty: the page never
+receives it, the payer types it.
 
 ```bash
 npm i && npm run build          # from the repository root

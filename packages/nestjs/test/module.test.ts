@@ -5,7 +5,6 @@ import { Test } from '@nestjs/testing';
 import {
   type AccessDecision,
   decryptEnvelope,
-  defaultMessages,
   deriveIdentityKeys,
   encryptEnvelope,
   extractArmor,
@@ -284,23 +283,6 @@ describe('data requests (§ 4.6) over HTTP', () => {
       expect(new URL(init.body.payloadUrl).searchParams.has('fields')).toBe(false);
       expect(fields).toEqual(['holder', 'pan', 'exp', 'billingAddress']);
       expect(init.body.qrSvg).toContain('<svg');
-
-      // An app build from before `fields` declares no set: refused before the
-      // challenge, with a text it will show as is (it asks to update).
-      const oldBuild = await http
-        .post('/sk/request')
-        .set('content-type', 'text/plain')
-        .set('accept-language', 'ru')
-        .send(
-          encryptEnvelope({
-            sender: phone,
-            recipientAddress: server.address,
-            plaintext: '',
-            meta: requestMeta(TARGET, 'sk-data-request', sid, 'card-details'),
-          }),
-        )
-        .expect(400);
-      expect(oldBuild.body).toEqual({ error: 'fields-mismatch', message: defaultMessages.ru.fieldsMismatch });
 
       const first = await http
         .post('/sk/request')

@@ -114,6 +114,13 @@ export interface SheetOptions {
   hideTitle?: boolean;
   /** Inline only: no card around the views (border, background, radius) - the page already is a panel. */
   frameless?: boolean;
+  /**
+   * Content Security Policy nonce for the `<style>` the widget injects: for
+   * a page whose `style-src` lists `'nonce-...'` and no `'unsafe-inline'`.
+   * The styles are injected once per page, by the first mount, so every
+   * mount on the page gets the same nonce.
+   */
+  styleNonce?: string;
 }
 
 /** What `init` returns for the QR block (both flows). */
@@ -240,8 +247,8 @@ export interface Sheet {
 
 export function createSheet(cfg: SheetConfig): Sheet {
   const doc = document;
-  ensureStyles(doc);
   const { options, texts: t } = cfg;
+  ensureStyles(doc, options.styleNonce);
   const api = (options.apiBase ?? '/api/sk').replace(/\/$/, '');
   const logo = options.logoUrl ?? SK_LOGO;
   const skSite = options.skSiteUrl ?? 'https://secretkeeper.net';

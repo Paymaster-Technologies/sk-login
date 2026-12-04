@@ -74,6 +74,7 @@ Common to both popups:
 | `container` | | render inline into this element instead of a modal dialog (see "Inline") |
 | `hideTitle` | `false` | inline only: no bar at all (the title and the empty close slot), the page has its own heading |
 | `frameless` | `false` | inline only: no card around the views (border, background, radius) - the page is already a panel, a second frame would nest panels |
+| `styleNonce` | | Content Security Policy nonce for the `<style>` the widget injects (see "Content Security Policy") |
 
 `mountSkLogin`:
 
@@ -171,6 +172,34 @@ a key outside it); without it the app is asked for the whole kind. The card
 CVV is never among the values: leave it an input the payer fills. The popup
 shows a one-paragraph introduction to Secret Keeper until the first scan from this
 browser (`localStorage` key `sk-intro-done`).
+
+## Content Security Policy
+
+The widget is one script file served by your site. It loads no code, makes
+no calls to other origins (only `fetch` to `apiBase`) and uses no `eval`.
+What a strict policy has to allow:
+
+| Directive | Value | Why |
+| --- | --- | --- |
+| `script-src` | `'self'` | the widget file among your static files |
+| `connect-src` | `'self'` | the module routes (the origin of `apiBase` when it is another one) |
+| `style-src` | `'nonce-...'` with `styleNonce`, otherwise `'unsafe-inline'` | the widget injects one `<style>` element |
+| `img-src` | `'self'` with `logoUrl`, otherwise `data:` | the built-in logo is a data URI |
+
+```ts
+mountSkRequest({ apiBase: '/api/sk', styleNonce: nonce, logoUrl: '/static/sk-logo.svg', onFilled });
+```
+
+`styleNonce` is the nonce of the current response, the one in the
+`Content-Security-Policy` header. The styles are injected once per page, by
+the first mount, so pass the same nonce to every mount. The markup has no
+`style` attributes; the countdown ring is drawn through `element.style`,
+which `style-src` does not restrict. The links in the sheet (the app site,
+`sk://`) are plain navigation, not `connect-src`.
+
+Not supported: a page that enforces Trusted Types
+(`require-trusted-types-for 'script'`) without a default policy. The
+widget builds its markup with `innerHTML` and fails to mount there.
 
 ## Appearance
 

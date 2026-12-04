@@ -170,10 +170,13 @@ dialog.skl::backdrop { background: rgba(0, 0, 0, 0.54); }
 `;
 
 let injected = false;
-export function ensureStyles(doc: Document): void {
+/** Injects the styles once per page. `nonce` goes on the `<style>` for a
+ *  page whose Content Security Policy allows inline styles by nonce only. */
+export function ensureStyles(doc: Document, nonce?: string): void {
   if (injected || doc.getElementById('skl-styles')) return;
   const style = doc.createElement('style');
   style.id = 'skl-styles';
+  if (nonce) style.setAttribute('nonce', nonce);
   style.textContent = STYLES;
   doc.head.appendChild(style);
   injected = true;

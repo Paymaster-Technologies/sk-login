@@ -88,6 +88,12 @@ export interface DataRequestOptions {
   /** Request store; process memory by default. */
   store?: DataRequestStore;
   ttlMs?: number;
+  /**
+   * Test mode, for a staging environment: the QR carries `mode=test` and the
+   * app sends the values partly masked, so real records do not reach the
+   * stand; `request/status` then answers with `masked: true`. Off by default.
+   */
+  testMode?: boolean;
   /** Body limit of the `data` route; a vault record is a few kilobytes. Defaults to 64 KiB. */
   maxBodyBytes?: number;
 }

@@ -46,6 +46,7 @@ Data request, the same shape:
 import { SkDataRequest, ownerKey } from '@paymastech/sk-login-core';
 
 const data = new SkDataRequest({ identity, site: 'example.com' });
+// on a staging environment: { identity, site, testMode: true }, the link carries mode=test and the app sends masked values (poll: masked: true)
 
 // POST request/init (browser, signed in): the owner is the page session, only it gets the values
 const init = await data.init('card-details', ownerKey(sessionToken), ctx);   // { sid, kind, fields, payloadUrl, schemeUrl, expiresAt, ttlMs }
@@ -56,7 +57,7 @@ const part = await data.init('personal-data', ownerKey(sessionToken), ctx, ['nam
 const r = await data.handleEnvelope(bodyText, lang);   // r.kind: 'challenge' | 'filled' | 'cancelled'
 
 // GET request/status (browser)
-const poll = await data.poll(sid, ownerKey(sessionToken));   // { state } | { state: 'filled', values, sender, filledAt }
+const poll = await data.poll(sid, ownerKey(sessionToken));   // { state } | { state: 'filled', values, sender, filledAt, masked? }
 ```
 
 `poll` returns the values once and wipes them; a sid asked by another owner

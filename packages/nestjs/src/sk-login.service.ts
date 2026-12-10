@@ -54,6 +54,7 @@ export class SkLoginService<User = unknown> {
           legacyTargets: options.target.legacyTargets,
           store: options.dataRequest.store,
           ttlMs: options.dataRequest.ttlMs ?? options.ttlMs,
+          testMode: options.dataRequest.testMode,
           describe: options.describe,
           geo: options.geo,
           messages: options.messages,

@@ -71,6 +71,8 @@ export interface SkFilled {
   /** sk1… address of the app that sent the record. */
   sender: string;
   filledAt: number;
+  /** Test mode: the values are partly masked by the app, not real data. */
+  masked?: boolean;
 }
 
 export interface SkRequestWidgetOptions extends SheetOptions {
@@ -94,7 +96,7 @@ export interface SkRequestWidget {
 type Poll =
   | { state: 'new' | 'challenged'; expiresInMs?: number }
   | { state: 'cancelled' | 'expired' }
-  | { state: 'filled'; values: Record<string, string>; sender: string; filledAt: number };
+  | { state: 'filled'; values: Record<string, string>; sender: string; filledAt: number; masked?: boolean };
 
 /** The intro is shown until the first scan from this browser: a scan proves
  *  the person has the app, however the request ends. */
@@ -148,12 +150,12 @@ export function mountSkRequest(options: SkRequestWidgetOptions): SkRequestWidget
   };
 
   // The record arrived: hand it to the page, the popup closes.
-  const fill = (values: Record<string, string>, sender: string, filledAt: number) => {
+  const fill = (values: Record<string, string>, sender: string, filledAt: number, masked?: boolean) => {
     sheet.stop();
     sheet.done();
     // A confirmation between two polls skips the `challenged` state.
     markIntroDone();
-    options.onFilled({ kind, values, sender, filledAt });
+    options.onFilled({ kind, values, sender, filledAt, ...(masked ? { masked: true } : {}) });
   };
 
   const cancelled = () => {
@@ -169,7 +171,7 @@ export function mountSkRequest(options: SkRequestWidgetOptions): SkRequestWidget
       if (r.status === 401) return unauthorized();
       const poll = (await r.json()) as Poll;
       if (!pollTimer) return;
-      if (poll.state === 'filled') return fill(poll.values, poll.sender, poll.filledAt);
+      if (poll.state === 'filled') return fill(poll.values, poll.sender, poll.filledAt, poll.masked);
       if (poll.state === 'expired') return sheet.expire();
       if (poll.state === 'cancelled') return cancelled();
       // The app scanned: the server restarted the TTL.

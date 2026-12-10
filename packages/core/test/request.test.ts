@@ -227,6 +227,43 @@ describe('data request flow', () => {
     });
   }
 
+  it('test mode: the link asks for masked values, the page learns that they are not real', async () => {
+    const stand = new SkDataRequest({ identity: server, site: TARGET, testMode: true, now: clock });
+    expect(stand.testMode).toBe(true);
+    const init = await stand.init('card-details', owner, undefined, ['pan', 'exp']);
+    expect(init.payloadUrl).toBe(
+      `https://secretkeeper.net/request?v=1&sid=${init.sid}&site=${TARGET}&address=${server.address}&kind=card-details&fields=pan,exp&mode=test`,
+    );
+    expect(init.schemeUrl).toBe(init.payloadUrl.replace('https://secretkeeper.net/request', 'sk://request'));
+    expect(new URL((await stand.init('login-password', owner)).payloadUrl).searchParams.get('mode')).toBe('test');
+
+    // The app marks both of its envelopes and sends the values masked.
+    expect(JSON.parse(requestMeta(TARGET, 'sk-data', 's', 'card-details', { masked: true })).data.masked).toBe(true);
+    const first = await stand.handleEnvelope(app.raw('sk-data-request', { sid: init.sid, kind: 'card-details', fields: init.fields, masked: true }));
+    const code = app.codeFrom((first as { armored: string }).armored, init.sid, 'card-details');
+    const values = { pan: '41** **** **** **11', exp: '1*/*9' };
+    await stand.handleEnvelope(
+      app.raw('sk-data', { sid: init.sid, kind: 'card-details', fields: init.fields, code, masked: true }, JSON.stringify(values)),
+    );
+    expect(await stand.poll(init.sid, owner)).toEqual({ state: 'filled', values, sender: app.keys.address, filledAt: now, masked: true });
+  });
+
+  it('without test mode the link has no mode; an app that masks on its own (a demo host) is still reported', async () => {
+    expect(sk.testMode).toBe(false);
+    const { sid, payloadUrl } = await sk.init('card-details', owner);
+    expect(new URL(payloadUrl).searchParams.has('mode')).toBe(false);
+    const code = await challenge(sid, 'card-details');
+    await sk.handleEnvelope(app.raw('sk-data', { sid, kind: 'card-details', code, masked: true }, JSON.stringify({ pan: '41** **** **** **11' })));
+    expect(await sk.poll(sid, owner)).toMatchObject({ state: 'filled', masked: true });
+
+    // Only `true` is the mark; real values carry no key.
+    expect(requestMeta(TARGET, 'sk-data', 's', 'card-details', { masked: false })).not.toContain('masked');
+    const next = await sk.init('card-details', owner);
+    const nextCode = await challenge(next.sid, 'card-details');
+    await sk.handleEnvelope(app.raw('sk-data', { sid: next.sid, kind: 'card-details', code: nextCode, masked: 'yes' }, JSON.stringify({ pan: '4111' })));
+    expect(await sk.poll(next.sid, owner)).not.toHaveProperty('masked');
+  });
+
   it('accepts a partial record (empty fields are not sent)', async () => {
     const { sid } = await sk.init('personal-data', owner);
     const code = await challenge(sid, 'personal-data');

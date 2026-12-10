@@ -110,6 +110,8 @@ export interface DataPending {
   codeAttempts: number;
   /** Field values after step 3 (state filled), until the first poll. */
   values?: Record<string, string>;
+  /** The app sent the values masked (test mode): they are not real data. */
+  masked?: boolean;
   filledAt?: number;
 }
 
@@ -122,6 +124,13 @@ export interface SkDataRequestOptions extends ServiceOptions {
   store?: DataRequestStore;
   /** Request lifetime, ms; restarts when the app scans (challenged), as in sign-in. */
   ttlMs?: number;
+  /**
+   * Test mode (protocol § 4.6), for a staging environment: the link carries
+   * `mode=test` and the app sends the values partly masked
+   * (`4111 1111 1111 1111` arrives as `41** **** **** **11`), so real
+   * records do not reach the stand. Off by default.
+   */
+  testMode?: boolean;
   /** Context lines for challenge v2; by default IP, browser and OS, plus "Location" with `geo`. */
   describe?: Describe;
   geo?: GeoLookup;
@@ -149,7 +158,7 @@ export type DataReply = { kind: 'challenge'; armored: string } | { kind: 'filled
 export type DataRequestPoll =
   | { state: 'new' | 'challenged'; expiresInMs: number }
   | { state: 'cancelled' | 'expired' }
-  | { state: 'filled'; values: Record<string, string>; sender: string; filledAt: number };
+  | { state: 'filled'; values: Record<string, string>; sender: string; filledAt: number; masked?: true };
 
 /** Owner key from a session token: the token itself never sits in the store. */
 export function ownerKey(sessionToken: string): string {
@@ -161,6 +170,8 @@ export class SkDataRequest {
   readonly target: string;
   readonly site: string | undefined;
   readonly ttlMs: number;
+  /** The links ask the app for masked values (`mode=test`). */
+  readonly testMode: boolean;
   private readonly service: Service;
   readonly messages: Record<Lang, Messages>;
   private readonly identity: IdentityKeys;
@@ -174,6 +185,7 @@ export class SkDataRequest {
     this.target = this.service.id;
     this.site = this.service.site;
     this.ttlMs = options.ttlMs ?? DEFAULT_SID_TTL_MS;
+    this.testMode = options.testMode ?? false;
     this.now = options.now ?? Date.now;
     this.store = options.store ?? new MemorySidStore<DataPending>(this.now);
     this.messages = mergeMessages(options.messages);
@@ -201,8 +213,12 @@ export class SkDataRequest {
     await this.save({ sid, kind, fields: set, owner, createdAt, expiresAt, state: 'new', ctx, codeAttempts: 0 });
     // The link names the set only when the site listed keys (an empty list
     // narrows nothing). Commas stay literal, as the protocol writes them
-    // (`Service.query`).
-    const query = this.service.query(sid, this.identity.address, fields?.length ? { kind, fields: set.join(',') } : { kind });
+    // (`Service.query`). `mode=test` asks the app to mask the values.
+    const query = this.service.query(sid, this.identity.address, {
+      kind,
+      ...(fields?.length ? { fields: set.join(',') } : {}),
+      ...(this.testMode ? { mode: 'test' } : {}),
+    });
     return {
       sid,
       kind,
@@ -289,6 +305,9 @@ export class SkDataRequest {
     entry.code = undefined;
     entry.state = 'filled';
     entry.values = values;
+    // The app says so itself: by `mode=test` in the link or for a demo host
+    // it knows. The page learns that the values are not real data.
+    entry.masked = meta.masked || undefined;
     entry.filledAt = this.now();
     await this.save(entry);
     return { kind: 'filled', address: sender };
@@ -305,9 +324,9 @@ export class SkDataRequest {
     const open = entry.state === 'new' || entry.state === 'challenged';
     if (open && entry.expiresAt < this.now()) return { state: 'expired' };
     if (entry.state === 'filled') {
-      const { values, sender, filledAt } = entry;
+      const { values, sender, filledAt, masked } = entry;
       await this.store.delete(sid);
-      return { state: 'filled', values: values!, sender: sender!, filledAt: filledAt! };
+      return { state: 'filled', values: values!, sender: sender!, filledAt: filledAt!, ...(masked ? { masked: true as const } : {}) };
     }
     if (entry.state === 'cancelled') return { state: 'cancelled' };
     return { state: entry.state, expiresInMs: entry.expiresAt - this.now() };
@@ -351,7 +370,7 @@ export class SkDataRequest {
     }
     const meta = parsed as {
       type?: unknown;
-      data?: { target?: unknown; v?: unknown; sid?: unknown; kind?: unknown; code?: unknown; challenge?: unknown };
+      data?: { target?: unknown; v?: unknown; sid?: unknown; kind?: unknown; code?: unknown; challenge?: unknown; masked?: unknown };
     };
     if (typeof meta?.type !== 'string' || typeof meta.data?.sid !== 'string') {
       throw new LoginError(400, 'bad-meta', 'envelope meta lacks type or sid');
@@ -368,6 +387,7 @@ export class SkDataRequest {
       kind: typeof meta.data.kind === 'string' ? meta.data.kind : undefined,
       code: typeof meta.data.code === 'string' ? meta.data.code : undefined,
       challenge: challengeVersion(meta.data.challenge),
+      masked: meta.data.masked === true,
     };
   }
 }
@@ -380,6 +400,8 @@ interface RequestMeta {
   code?: string;
   /** Challenge version the app understands (no field means 1). */
   challenge: number;
+  /** Test mode: the values of this envelope are masked. */
+  masked: boolean;
 }
 
 /** What a data request envelope carries in meta besides the kind. */
@@ -391,6 +413,8 @@ export interface RequestMetaExtra {
   code?: string;
   /** Challenge version, when above 1. */
   challenge?: number;
+  /** Test mode: the app marks both of its envelopes, the values are masked. */
+  masked?: boolean;
 }
 
 /** meta of data request envelopes: as loginMeta, plus kind and what the step adds. */
@@ -399,6 +423,7 @@ export function requestMeta(target: string, type: string, sid: string, kind: str
   if (extra.fields) data.fields = extra.fields;
   if (extra.code !== undefined) data.code = extra.code;
   if (extra.challenge !== undefined && extra.challenge > CHALLENGE_V1) data.challenge = extra.challenge;
+  if (extra.masked) data.masked = true;
   return JSON.stringify({ type, data });
 }
 

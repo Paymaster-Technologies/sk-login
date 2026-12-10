@@ -358,7 +358,8 @@ describe('data requests (§ 4.6) over HTTP', () => {
           mnemonic: MNEMONIC,
           target: { site: 'Demo.Example/my_application' },
           access: async (address): Promise<AccessDecision<User>> => ({ kind: 'granted', user: { address } }),
-          dataRequest: { owner: ({ req }) => (req.headers['x-session'] ? ownerKey(req.headers['x-session']) : undefined) },
+          // A stand: the QR asks the app for masked values.
+          dataRequest: { owner: ({ req }) => (req.headers['x-session'] ? ownerKey(req.headers['x-session']) : undefined), testMode: true },
         }),
       ],
     })
@@ -393,21 +394,21 @@ describe('data requests (§ 4.6) over HTTP', () => {
       // A data request goes the same way, to <path>/sk/request.
       const asked = await http.post('/my_application/api/sk/request/init').set('x-session', 'a').send({ kind: 'card-details', fields: ['pan', 'exp'] }).expect(200);
       expect(asked.body.payloadUrl).toBe(
-        `https://secretkeeper.net/request?v=1&sid=${asked.body.sid}&site=${SITE}&address=${server.address}&kind=card-details&fields=pan,exp`,
+        `https://secretkeeper.net/request?v=1&sid=${asked.body.sid}&site=${SITE}&address=${server.address}&kind=card-details&fields=pan,exp&mode=test`,
       );
       const data = (type: string, plaintext: string, extra: { code?: string } = {}) =>
         encryptEnvelope({
           sender: phone,
           recipientAddress: server.address,
           plaintext,
-          meta: requestMeta(SITE, type, asked.body.sid, 'card-details', { fields: asked.body.fields, ...extra }),
+          meta: requestMeta(SITE, type, asked.body.sid, 'card-details', { fields: asked.body.fields, masked: true, ...extra }),
         });
       const first = await http.post('/my_application/sk/request').set('content-type', 'text/plain').send(data('sk-data-request', '')).expect(200);
       const { text: code } = openChallenge(first.text);
-      const values = { pan: '4111 1111 1111 1111', exp: '12/29' };
+      const values = { pan: '41** **** **** **11', exp: '1*/*9' };
       await http.post('/my_application/sk/request').set('content-type', 'text/plain').send(data('sk-data', JSON.stringify(values), { code })).expect(204);
       const filled = await http.get(`/my_application/api/sk/request/status?sid=${asked.body.sid}`).set('x-session', 'a').expect(200);
-      expect(filled.body).toMatchObject({ state: 'filled', values });
+      expect(filled.body).toMatchObject({ state: 'filled', values, masked: true });
     } finally {
       await below.close();
     }

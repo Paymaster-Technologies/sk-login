@@ -54,8 +54,8 @@ of the [release](https://github.com/Paymaster-Technologies/sk-login/releases/lat
 (all three at once so that `core` resolves locally):
 
 ```bash
-R=https://github.com/Paymaster-Technologies/sk-login/releases/download/v0.8.0
-npm i $R/paymastech-sk-login-core-0.8.0.tgz $R/paymastech-sk-login-nestjs-0.8.0.tgz $R/paymastech-sk-login-widget-0.8.0.tgz
+R=https://github.com/Paymaster-Technologies/sk-login/releases/download/v0.8.1
+npm i $R/paymastech-sk-login-core-0.8.1.tgz $R/paymastech-sk-login-nestjs-0.8.1.tgz $R/paymastech-sk-login-widget-0.8.1.tgz
 ```
 
 ```ts
@@ -203,6 +203,19 @@ session (`owner` returned `undefined`) the browser routes answer `401
 { error: 'unauthorized' }`; the widget then calls `onUnauthorized` (a page
 reload by default).
 
+### Test mode
+
+On a staging environment you do not want real cards and passwords. With
+`dataRequest: { testMode: true }` the QR carries `mode=test`, and the app
+sends every value partly masked: letters and digits become `*`, separators
+stay, the edges of a longer value stay visible (`4111 1111 1111 1111`
+arrives as `41** **** **** **11`, `12/29` as `1*/*9`, `123` as `***`). The
+app tells the user that the data go out masked, and marks its envelopes;
+`request/status` then answers `{ state: 'filled', …, masked: true }` and
+the widget passes `masked: true` to `onFilled`. Treat such values as a
+sample of the format, not as data: do not store them. Keep the option off
+in production: the form would be filled with asterisks.
+
 ## How the app finds your server
 
 The QR (and the "Sign in with the app" link) is
@@ -308,7 +321,7 @@ The page's routes live under the prefix `api/sk` (`routePrefix` in
 | `POST code` | browser | `{ sid, code }` | `{ ok: true, ...extra }`, `403 { denied: true, reason, message }` or `4xx { error, message }` |
 | `GET target` | humans, agents | | `{ id, site?, v, url, requestUrl?, serverAddress, checkDigits }`; for a site `url` and `requestUrl` are `https://<site>/sk/…` |
 | `POST request/init` | browser | `{ kind, fields? }` | `{ sid, kind, fields, payloadUrl, schemeUrl, expiresAt, ttlMs, expiresInMs, qrSvg? }` (`fields` is the request set: the asked keys in dictionary order, or the whole dictionary), `401 { error: 'unauthorized' }`, `400 { error: 'bad-kind' }`, `400 { error: 'bad-fields' }`; with `dataRequest` only |
-| `GET request/status?sid=` | browser | | `{ state, expiresInMs }` for `new` and `challenged`, `{ state }` for `cancelled` and `expired`, `{ state: 'filled', values, sender, filledAt }`; with `dataRequest` only |
+| `GET request/status?sid=` | browser | | `{ state, expiresInMs }` for `new` and `challenged`, `{ state }` for `cancelled` and `expired`, `{ state: 'filled', values, sender, filledAt, masked? }` (`masked: true` when the app sent the values masked, see "Test mode"); with `dataRequest` only |
 | `POST login`, `POST data` | older app builds | as `/sk/login` and `/sk/request` | aliases from the time the endpoints were per-service entries in the app |
 
 Without `dataRequest` these routes answer `404 { error: 'not-configured' }`.
@@ -358,7 +371,7 @@ request is marked `used`, and further `status` calls for this sid answer
 | `messages` | ru/en | override texts (e.g. `accessDenied`) |
 | `qr` | `true` | include `qrSvg` in `init` |
 | `maxBodyBytes` | 16 KiB | envelope body limit |
-| `dataRequest` | off | data requests: `{ owner({ req, res }), store?, ttlMs?, maxBodyBytes? (64 KiB) }`, see "Data request" |
+| `dataRequest` | off | data requests: `{ owner({ req, res }), store?, ttlMs?, testMode? (off), maxBodyBytes? (64 KiB) }`, see "Data request" |
 | `routePrefix` | `api/sk` | route prefix |
 
 `forRootAsync({ imports, inject, useFactory, routePrefix })` for
@@ -420,6 +433,7 @@ npm run check      # tsc for all packages + vitest
 npm run build      # dist for core, nestjs, widget
 npm run demo       # http://localhost:3000, random mnemonic
 DEMO_FAKE_PHONE=1 npm run demo   # plus POST /demo/phone?sid=… instead of a phone
+SK_TEST_MODE=1 npm run demo      # data requests in the test mode: the app sends masked values
 ```
 
 The envelope cryptography (`packages/core/src/crypto`) is synced from the

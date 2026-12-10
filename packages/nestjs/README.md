@@ -34,6 +34,7 @@ import { SkLoginModule } from '@paymastech/sk-login-nestjs';
           const token = sessions.tokenFrom(req);
           return token ? ownerKey(token) : undefined;
         },
+        // testMode: true,   // a staging environment: the app sends the values partly masked
       },
     }),
   ],

@@ -87,11 +87,13 @@ const mnemonic = process.env.SK_SERVER_MNEMONIC ?? generateMnemonic().join(' ');
       },
       // Data requests (§ 4.6): the owner of a request is the page session;
       // only it receives the record. Here anyone with a session cookie.
+      // SK_TEST_MODE=1: the QR asks the app for masked values (a stand).
       dataRequest: {
         owner: ({ req }) => {
           const token = sessionToken(req);
           return token && sessions.has(token) ? ownerKey(token) : undefined;
         },
+        testMode: !!process.env.SK_TEST_MODE,
       },
     }),
   ],

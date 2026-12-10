@@ -153,6 +153,28 @@ describe('data request flow', () => {
     expect(new URL(all.payloadUrl).searchParams.get('fields')).toBe('site,login,password');
   });
 
+  it('a site with a path: the link and every envelope carry it whole', async () => {
+    const SITE = 'example.com/my_application';
+    const below = new SkDataRequest({ identity: server, site: 'Example.com/my_application', now: clock });
+    expect(below.site).toBe(SITE);
+    const init = await below.init('card-details', owner, undefined, ['pan', 'exp']);
+    expect(init.payloadUrl).toBe(
+      `https://secretkeeper.net/request?v=1&sid=${init.sid}&site=${SITE}&address=${server.address}&kind=card-details&fields=pan,exp`,
+    );
+    const envelope = (target: string, sid: string) =>
+      encryptEnvelope({
+        sender: app.keys,
+        recipientAddress: server.address,
+        plaintext: '',
+        meta: requestMeta(target, 'sk-data-request', sid, 'card-details', { fields: init.fields }),
+      });
+    // The bare host is another service.
+    await failsWith(() => below.handleEnvelope(envelope('example.com', init.sid)), 400, 'bad-meta');
+    const first = await below.handleEnvelope(envelope(SITE, init.sid));
+    const challenge = decryptEnvelope({ recipient: app.keys, armored: extractArmor((first as { armored: string }).armored) });
+    expect(JSON.parse(challenge.meta!).data.target).toBe(SITE);
+  });
+
   it('refuses to open a request for a key outside the dictionary', async () => {
     for (const fields of [['cvv'], ['pan', 'cvv'], ['name']]) {
       await expect(sk.init('card-details', owner, undefined, fields)).rejects.toThrow(/`fields` must be a list of keys/);

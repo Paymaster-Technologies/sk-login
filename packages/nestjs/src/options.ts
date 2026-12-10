@@ -34,11 +34,14 @@ export interface SkLoginModuleOptions<User = unknown> {
   mnemonic?: string | string[];
   identity?: IdentityKeys;
   target: {
-    /** The site's host (`example.com`): the QR carries it with the server
-     *  address, the app posts to `https://<host>/sk/login` and
-     *  `https://<host>/sk/request`, so this module must answer there
-     *  (the routes `sk/login` and `sk/request` are mounted at the root).
-     *  Lower-case ASCII, no scheme, port or path; IDN in punycode. */
+    /** The site: its host (`example.com`), optionally followed by a path
+     *  when the application does not own the root of the host
+     *  (`example.com/my_application`). The QR carries it with the server
+     *  address, the app posts to `https://<site>/sk/login` and
+     *  `https://<site>/sk/request`, so this module must answer there (the
+     *  routes `sk/login` and `sk/request` are mounted at the root of the
+     *  application; a global prefix or a proxy puts them under the path).
+     *  The host is lower-case ASCII, no scheme or port; IDN in punycode. */
     site?: string;
     /** An embedded target id instead of `site`: an app whose URL and
      *  server address are built into Secret Keeper (e.g. `tetatet`). */
@@ -46,8 +49,10 @@ export interface SkLoginModuleOptions<User = unknown> {
     /** Other `meta.data.target` values to accept for a while: the embedded
      *  id a site had before it moved to `site` (older app builds send it). */
     legacyTargets?: string[];
-    /** Public origin of the service for `GET target` (e.g. https://api.example.com);
-     *  without it, built from the request's Host and X-Forwarded-Proto. */
+    /** Public origin of a service with an embedded `id`, for `GET target`
+     *  (e.g. https://api.example.com); without it, built from the request's
+     *  Host and X-Forwarded-Proto. A service with `site` does not need it:
+     *  its URLs follow from the site. */
     publicUrl?: string;
   };
   /** Who to let in. Called once per sign-in, after the code check. */
@@ -96,7 +101,7 @@ export interface SkLoginModuleAsyncOptions<User = unknown> {
 }
 
 export const DEFAULT_ROUTE_PREFIX = 'api/sk';
-/** The app's endpoints, derived from the site host by convention (protocol § 4.5-4.6). */
+/** The app's endpoints, derived from the site by convention (protocol § 4.5-4.6). */
 export const SK_LOGIN_ENDPOINT = 'sk/login';
 export const SK_REQUEST_ENDPOINT = 'sk/request';
 export const DEFAULT_MAX_BODY = 16 * 1024;

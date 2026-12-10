@@ -42,7 +42,15 @@ export {
   type RequestMetaExtra,
   type SkDataRequestOptions,
 } from './request.js';
-export { SITE_HOST_RE, resolveService, type Service, type ServiceOptions } from './payload.js';
+export {
+  MAX_SITE_PATH_LENGTH,
+  SITE_HOST_RE,
+  SITE_PATH_RE,
+  normalizeSite,
+  resolveService,
+  type Service,
+  type ServiceOptions,
+} from './payload.js';
 export {
   MemoryPendingStore,
   MemorySidStore,

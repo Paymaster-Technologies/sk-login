@@ -4,14 +4,14 @@
 //
 // Steps:
 //   1. The browser opens the sign-in popup; init issues a one-time sid and
-//      the payload string `https://secretkeeper.net/auth?v=1&sid=…&site=<host>&address=<sk1…>`
+//      the payload string `https://secretkeeper.net/auth?v=1&sid=…&site=<site>&address=<sk1…>`
 //      (a QR for another device, `sk://auth?…` for the same one). The app
 //      takes the server address from the QR, like a contact's, and derives
-//      the endpoint from the host: `https://<host>/sk/login`. An embedded
+//      the endpoint from the site: `https://<site>/sk/login`. An embedded
 //      target (`target=<id>`) is the older form for apps built into Secret
 //      Keeper (payload.ts).
 //   2. The app POSTs a raw armored envelope (empty text, meta
-//      {type:"sk-login", data:{target:<host or id>,v,sid}}) to the endpoint.
+//      {type:"sk-login", data:{target:<site or id>,v,sid}}) to the endpoint.
 //   3. The server decrypts it: a successful decrypt authenticates the
 //      sender address (static-static ECDH in the KEK). It replies with a
 //      challenge envelope carrying a one-time code (meta sk-login-challenge);

@@ -80,13 +80,14 @@ afterAll(async () => {
 });
 
 describe('SkLoginModule over HTTP', () => {
-  it('target describes the service: the endpoint the app derives from the host', async () => {
+  it('target describes the service: the endpoint the app derives from the site', async () => {
     const r = await request(app.getHttpServer()).get('/auth/sk/target').expect(200);
     expect(r.body).toEqual({
       id: TARGET,
       site: TARGET,
       v: 1,
-      url: 'https://api.example.com/sk/login',
+      // From the site, whatever host answered and whatever publicUrl says: that is where the app posts.
+      url: 'https://demo.example/sk/login',
       serverAddress: server.address,
       checkDigits: expect.stringMatching(/^\d{5}( \d{5}){4}$/),
     });
@@ -129,6 +130,8 @@ describe('SkLoginModule over HTTP', () => {
       const target = await http.get('/api/sk/target').expect(200);
       expect(target.body.id).toBe('tetatet');
       expect(target.body.site).toBeUndefined();
+      // No site to derive the URL from: the origin is publicUrl.
+      expect(target.body.url).toBe('https://api.example.com/sk/login');
       const init = await http.post('/api/sk/init').expect(200);
       const url = new URL(init.body.payloadUrl);
       expect(url.searchParams.get('target')).toBe('tetatet');
@@ -259,7 +262,7 @@ describe('data requests (§ 4.6) over HTTP', () => {
     try {
       const http = request(dataApp.getHttpServer());
       const target = await http.get('/api/sk/target').expect(200);
-      expect(target.body.requestUrl).toBe('https://api.example.com/sk/request');
+      expect(target.body.requestUrl).toBe('https://demo.example/sk/request');
 
       await http.post('/api/sk/request/init').send({ kind: 'card-details' }).expect(401);
       const badKind = await http.post('/api/sk/request/init').set('x-session', 'a').send({ kind: 'pin' }).expect(400);
@@ -344,6 +347,69 @@ describe('data requests (§ 4.6) over HTTP', () => {
       expect(wrongKind.body.error).toBe('sid-expired');
     } finally {
       await dataApp.close();
+    }
+  });
+
+  it('an application below the root of its host: the site carries the path, a global prefix puts the routes under it', async () => {
+    const SITE = 'demo.example/my_application';
+    @Module({
+      imports: [
+        SkLoginModule.forRoot<User>({
+          mnemonic: MNEMONIC,
+          target: { site: 'Demo.Example/my_application' },
+          access: async (address): Promise<AccessDecision<User>> => ({ kind: 'granted', user: { address } }),
+          dataRequest: { owner: ({ req }) => (req.headers['x-session'] ? ownerKey(req.headers['x-session']) : undefined) },
+        }),
+      ],
+    })
+    class BelowModule {}
+    const ref = await Test.createTestingModule({ imports: [BelowModule] }).compile();
+    const below = ref.createNestApplication();
+    below.setGlobalPrefix('my_application');
+    await below.init();
+    try {
+      const http = request(below.getHttpServer());
+      const target = await http.get('/my_application/api/sk/target').expect(200);
+      expect(target.body).toMatchObject({
+        id: SITE,
+        site: SITE,
+        url: 'https://demo.example/my_application/sk/login',
+        requestUrl: 'https://demo.example/my_application/sk/request',
+      });
+
+      // Sign-in: the QR names the site with its path, the envelope comes to <path>/sk/login.
+      const init = await http.post('/my_application/api/sk/init').expect(200);
+      expect(init.body.payloadUrl).toContain(`&site=${SITE}&address=${server.address}`);
+      const login = (target: string, sid: string) =>
+        encryptEnvelope({ sender: phone, recipientAddress: server.address, plaintext: '', meta: loginMeta(target, 'sk-login', sid) });
+      await http.post('/sk/login').set('content-type', 'text/plain').send(login(SITE, init.body.sid)).expect(404);
+      const ch = await http.post('/my_application/sk/login').set('content-type', 'text/plain').send(login(SITE, init.body.sid)).expect(200);
+      expect(openChallenge(ch.text).meta.data.target).toBe(SITE);
+      // An app that knows only the host names another service: its envelope is refused.
+      const next = await http.post('/my_application/api/sk/init').expect(200);
+      const bare = await http.post('/my_application/sk/login').set('content-type', 'text/plain').send(login(TARGET, next.body.sid)).expect(400);
+      expect(bare.body.error).toBe('bad-meta');
+
+      // A data request goes the same way, to <path>/sk/request.
+      const asked = await http.post('/my_application/api/sk/request/init').set('x-session', 'a').send({ kind: 'card-details', fields: ['pan', 'exp'] }).expect(200);
+      expect(asked.body.payloadUrl).toBe(
+        `https://secretkeeper.net/request?v=1&sid=${asked.body.sid}&site=${SITE}&address=${server.address}&kind=card-details&fields=pan,exp`,
+      );
+      const data = (type: string, plaintext: string, extra: { code?: string } = {}) =>
+        encryptEnvelope({
+          sender: phone,
+          recipientAddress: server.address,
+          plaintext,
+          meta: requestMeta(SITE, type, asked.body.sid, 'card-details', { fields: asked.body.fields, ...extra }),
+        });
+      const first = await http.post('/my_application/sk/request').set('content-type', 'text/plain').send(data('sk-data-request', '')).expect(200);
+      const { text: code } = openChallenge(first.text);
+      const values = { pan: '4111 1111 1111 1111', exp: '12/29' };
+      await http.post('/my_application/sk/request').set('content-type', 'text/plain').send(data('sk-data', JSON.stringify(values), { code })).expect(204);
+      const filled = await http.get(`/my_application/api/sk/request/status?sid=${asked.body.sid}`).set('x-session', 'a').expect(200);
+      expect(filled.body).toMatchObject({ state: 'filled', values });
+    } finally {
+      await below.close();
     }
   });
 });

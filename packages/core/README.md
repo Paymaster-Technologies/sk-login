@@ -14,7 +14,7 @@ import { SkLogin, identityFromMnemonic, contextFromHeaders, langFromAcceptLangua
 
 const sk = new SkLogin<User>({
   identity: identityFromMnemonic(process.env.SK_SERVER_MNEMONIC!),
-  site: 'example.com', // the public host: in the QR with the server address; the app posts to https://example.com/sk/login
+  site: 'example.com', // the public host, or host/path for an application below its root: in the QR with the server address; the app posts to https://<site>/sk/login
   // (address, { sid, ctx }): the request's sid and browser context, for a decision tied to the page's request
   access: async (address) => (await users.has(address) ? { kind: 'granted', user: await users.get(address) } : { kind: 'denied', reason: 'unknown' }),
 });
@@ -37,7 +37,7 @@ const { state, user, reason, expiresInMs } = await sk.poll(sid);   // authentica
 const user = await sk.submitCode(sid, code);          // LoginError on a wrong code or a refusal
 
 // GET target (humans, agents): { id, site?, v, url, requestUrl?, serverAddress, checkDigits }
-const info = sk.targetInfo(`${publicUrl}/api/sk/login`, `${publicUrl}/api/sk/data`);
+const info = sk.targetInfo(`https://${sk.site}/sk/login`, `https://${sk.site}/sk/request`);
 ```
 
 Data request, the same shape:
@@ -67,7 +67,7 @@ request" in the repository README.
 
 Exports: `SkLogin`, `SkDataRequest`, `LoginError`, `MemoryPendingStore`,
 `MemorySidStore`, `PendingStore`, `DataRequestStore`, `SidStore` (for Redis),
-`KINDS`, `isKind`, `requestFields`, `ownerKey`, `resolveService`, `SITE_HOST_RE`, `TargetInfo`, `contextFromHeaders`, `describeContext`,
+`KINDS`, `isKind`, `requestFields`, `ownerKey`, `resolveService`, `normalizeSite`, `SITE_HOST_RE`, `SITE_PATH_RE`, `TargetInfo`, `contextFromHeaders`, `describeContext`,
 `parseUserAgent`, `langFromAcceptLanguage`, `identityFromMnemonic`,
 `generateMnemonic`, `deriveIdentityKeys`, `keyCheckDigits`, `encryptEnvelope`,
 `decryptEnvelope`, `loginMeta`, `requestMeta`, `payloadQuery`.

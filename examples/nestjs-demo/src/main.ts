@@ -70,8 +70,9 @@ const mnemonic = process.env.SK_SERVER_MNEMONIC ?? generateMnemonic().join(' ');
   imports: [
     SkLoginModule.forRoot<User>({
       mnemonic,
-      // SK_SITE is the public host of this service: the QR carries it with
-      // the server address and the app posts to https://<host>/sk/login.
+      // SK_SITE is the public site of this service (a host, or host/path for
+      // an application below the root of its host): the QR carries it with
+      // the server address and the app posts to https://<site>/sk/login.
       target: { site: process.env.SK_SITE ?? 'demo.example' },
       // The demo lets everyone in: a real service would look up the user by
       // the sk1… address here, check an allowlist or link to an account.

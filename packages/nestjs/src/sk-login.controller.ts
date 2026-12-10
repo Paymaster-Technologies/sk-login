@@ -20,8 +20,10 @@ interface Reply {
 }
 
 /**
- * The app's endpoints at the root, where Secret Keeper derives them from
- * the site host (protocol § 4.5-4.6):
+ * The app's endpoints at the root of the application, where Secret Keeper
+ * derives them from the site (protocol § 4.5-4.6; an application below the
+ * root of its host names its path in `target.site` and gets these routes
+ * under that path from its global prefix or its proxy):
  *
  *   POST sk/login       raw text/plain envelope;
  *                       200 challenge envelope | 200 {sent:true} | 204 (cancel) | 4xx {error, message}
@@ -126,11 +128,15 @@ export function createSkLoginController(prefix: string): Type<unknown> {
 
     @Get(p('target'))
     target(@Req() req: any, @Res() res: Reply) {
-      const origin = this.options.target.publicUrl?.replace(/\/$/, '') ?? originOf(req);
+      // A site's endpoints follow from the site itself: that is where the app
+      // posts, whatever host answers this request. An embedded id has its
+      // URLs built into the app; show ours.
+      const site = this.sk.login.site;
+      const root = site ? `https://${site}` : (this.options.target.publicUrl?.replace(/\/$/, '') ?? originOf(req));
       res
         .status(200)
         .type('application/json')
-        .send(JSON.stringify(this.sk.target(`${origin}/${SK_LOGIN_ENDPOINT}`, `${origin}/${SK_REQUEST_ENDPOINT}`), null, 2));
+        .send(JSON.stringify(this.sk.target(`${root}/${SK_LOGIN_ENDPOINT}`, `${root}/${SK_REQUEST_ENDPOINT}`), null, 2));
     }
 
     @Post(p('request/init'))

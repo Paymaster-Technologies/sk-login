@@ -22,6 +22,7 @@ import {
   type IdentityKeys,
   keyCheckDigits,
   loginMeta,
+  normalizeSite,
   senderAddressFromArmor,
 } from '../src/index.js';
 
@@ -158,12 +159,61 @@ describe('sign-in flow', () => {
 
   it('the site host is normalised and must be in the form the app accepts', async () => {
     expect(make({ site: ' Demo.Example ' }).target).toBe(TARGET);
-    for (const bad of ['https://demo.example', 'demo.example/sk', 'demo.example:8443', 'localhost', '10.0.0.1', 'demo', 'bücher.example']) {
+    for (const bad of ['https://demo.example', 'demo.example:8443', 'localhost', '10.0.0.1', 'demo', 'bücher.example']) {
       expect(() => make({ site: bad })).toThrow(/bare ASCII host/);
     }
     expect(() => make({ site: 'xn--e1afmkfd.xn--p1ai' })).not.toThrow();
     expect(() => new SkLogin<User>({ identity: server, access, now: clock })).toThrow(/exactly one/);
     expect(() => make({ target: 'tetatet' })).toThrow(/exactly one/);
+  });
+
+  it('the site may carry a path for an application below the root of the host', async () => {
+    // The host is lower-cased, the case of the path is kept: it is a part of the URL the app posts to.
+    const SITE = 'example.com/My_Application';
+    const below = make({ site: ' Example.COM/My_Application ' });
+    expect(below.site).toBe(SITE);
+    expect(below.target).toBe(SITE);
+    for (const good of ['example.com/a', 'example.com/a/b-c/d.e~f_1', 'example.com/sk', 'example.com/...', `example.com/${'a'.repeat(63)}`]) {
+      expect(normalizeSite(good)).toBe(good);
+    }
+    for (const bad of [
+      'example.com/',
+      'example.com//a',
+      'example.com/a/',
+      'example.com/.',
+      'example.com/..',
+      'example.com/a/../b',
+      'example.com/a/./b',
+      'example.com/a%20b',
+      'example.com/a?b=1',
+      'example.com/a#b',
+      'example.com/a b',
+      'example.com/путь',
+      'example.com/a\\b',
+      'example.com:8443/a',
+      '/a',
+      `example.com/${'a'.repeat(64)}`,
+    ]) {
+      expect(normalizeSite(bad)).toBeUndefined();
+      expect(() => make({ site: bad })).toThrow(/bare ASCII host/);
+    }
+
+    // The QR carries the site as it is, the slash included; the same value goes to meta.data.target.
+    const init = await below.init();
+    expect(init.payloadUrl).toContain(`&site=${SITE}&address=${server.address}`);
+    expect(new URL(init.payloadUrl).searchParams.get('site')).toBe(SITE);
+    const envelope = (target: string, sid: string) =>
+      encryptEnvelope({ sender: app.keys, recipientAddress: server.address, plaintext: '', meta: loginMeta(target, 'sk-login', sid) });
+    const reply = await below.handleEnvelope(envelope(SITE, init.sid));
+    expect(reply.kind).toBe('challenge');
+    const challenge = decryptEnvelope({ recipient: app.keys, armored: extractArmor((reply as { armored: string }).armored) });
+    expect(JSON.parse(challenge.meta!).data.target).toBe(SITE);
+
+    // The site is compared as a whole: the bare host, another path or another case of the path is another service.
+    for (const other of ['example.com', 'example.com/other', 'example.com/my_application']) {
+      const next = await below.init();
+      await expect(below.handleEnvelope(envelope(other, next.sid))).rejects.toMatchObject({ code: 'bad-meta' });
+    }
   });
 
   it('an embedded target keeps the older payload form', async () => {

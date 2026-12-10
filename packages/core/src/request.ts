@@ -6,9 +6,9 @@
 // Steps:
 //   1. A page with a session calls init(kind, owner, ctx, fields): a one-time
 //      sid and the payload
-//      `https://secretkeeper.net/request?v=1&sid=…&site=<host>&address=<sk1…>&kind=…`
+//      `https://secretkeeper.net/request?v=1&sid=…&site=<site>&address=<sk1…>&kind=…`
 //      (a QR for another device, `sk://request?…` for the same one); the
-//      app derives the endpoint `https://<host>/sk/request` from the host.
+//      app derives the endpoint `https://<site>/sk/request` from the site.
 //      `fields` narrows the request to a part of the kind dictionary and
 //      goes to the link as `&fields=<k1>,<k2>`; without it the request set
 //      is the whole dictionary.
@@ -200,10 +200,9 @@ export class SkDataRequest {
     const expiresAt = createdAt + this.ttlMs;
     await this.save({ sid, kind, fields: set, owner, createdAt, expiresAt, state: 'new', ctx, codeAttempts: 0 });
     // The link names the set only when the site listed keys (an empty list
-    // narrows nothing). Commas stay literal, as the protocol writes them:
-    // the QR is smaller.
-    const params = this.service.query(sid, this.identity.address, fields?.length ? { kind, fields: set.join(',') } : { kind });
-    const query = String(params).replace(/%2C/g, ',');
+    // narrows nothing). Commas stay literal, as the protocol writes them
+    // (`Service.query`).
+    const query = this.service.query(sid, this.identity.address, fields?.length ? { kind, fields: set.join(',') } : { kind });
     return {
       sid,
       kind,

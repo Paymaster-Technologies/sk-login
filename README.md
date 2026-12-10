@@ -21,8 +21,9 @@ browser) with both flows live, sign-in and filling a form from the vault.
 The popups there are what any site gets out of the box.
 
 No registration and no app release are needed to connect a site: the QR
-carries the site's host and its server address, the app derives the
-endpoints from the host (`https://<host>/sk/login`, `https://<host>/sk/request`)
+carries the site (its host, with a path if the application lives below the
+root) and its server address, the app derives the endpoints from the site
+(`https://<site>/sk/login`, `https://<site>/sk/request`)
 and encrypts to the address, like to a contact who showed their QR. See
 ["How the app finds your server"](#how-the-app-finds-your-server).
 
@@ -53,8 +54,8 @@ of the [release](https://github.com/Paymaster-Technologies/sk-login/releases/lat
 (all three at once so that `core` resolves locally):
 
 ```bash
-R=https://github.com/Paymaster-Technologies/sk-login/releases/download/v0.7.3
-npm i $R/paymastech-sk-login-core-0.7.3.tgz $R/paymastech-sk-login-nestjs-0.7.3.tgz $R/paymastech-sk-login-widget-0.7.3.tgz
+R=https://github.com/Paymaster-Technologies/sk-login/releases/download/v0.8.0
+npm i $R/paymastech-sk-login-core-0.8.0.tgz $R/paymastech-sk-login-nestjs-0.8.0.tgz $R/paymastech-sk-login-widget-0.8.0.tgz
 ```
 
 ```ts
@@ -68,7 +69,7 @@ interface User { id: string; address: string }
   imports: [
     SkLoginModule.forRoot<User>({
       mnemonic: process.env.SK_SERVER_MNEMONIC!,   // 12 BIP-39 words, see "Secrets"
-      target: { site: 'example.com' },           // the public host: the app posts to https://example.com/sk/login
+      target: { site: 'example.com' },           // the public host (or host/path): the app posts to https://example.com/sk/login
       // Who to let in: called once after confirmation, receives the sk1… address
       // and { sid, ctx } for a decision tied to the page's request (a 2FA step of a known session)
       access: async (address) => {
@@ -87,7 +88,7 @@ export class AppModule {}
 ```
 
 The module mounts the app's endpoints `POST /sk/login` and `POST /sk/request`
-at the root of the application (Secret Keeper derives them from the host in
+at the root of the application (Secret Keeper derives them from the site in
 the QR, so they must be reachable at `https://<site>/sk/...`) and the page's
 routes under `api/sk`. It reads the envelope bodies itself (`text/plain`),
 so the global body parser does not need to be touched. Works on both
@@ -205,16 +206,17 @@ reload by default).
 ## How the app finds your server
 
 The QR (and the "Sign in with the app" link) is
-`https://secretkeeper.net/auth?v=1&sid=…&site=<host>&address=<sk1…>`
+`https://secretkeeper.net/auth?v=1&sid=…&site=<site>&address=<sk1…>`
 (`/request?…&kind=…`, plus `&fields=…` for a narrowed one, for a data
 request). The app reads only `v`, `sid`, `site`, `address` (and `kind`,
 `fields`):
 
 - `site` is your public host, exactly what `target.site` is set to: bare
-  ASCII, lower-case, no scheme, port or path (an IDN host in punycode). The
+  ASCII, lower-case, no scheme or port (an IDN host in punycode); a path
+  may follow it, see "An application below the root of the host". The
   app shows it on the consent screen as the name of the service and derives
-  the endpoints from it by convention: `https://<host>/sk/login` and
-  `https://<host>/sk/request`. There is no URL in the QR and the app will
+  the endpoints from it by convention: `https://<site>/sk/login` and
+  `https://<site>/sk/request`. There is no URL in the QR and the app will
   not take one: that is what makes a copied QR under a foreign host useless.
 - `address` is your server's `sk1…` address (from the mnemonic). The app
   encrypts the request to it and accepts the challenge only from it, the
@@ -225,13 +227,13 @@ request). The app reads only `v`, `sid`, `site`, `address` (and `kind`,
   app's network path. Why this is safe and what it does not cover:
   `docs/protocol.md` § 4.5 "Security model" in the Secret Keeper repository
   (a copy is at [secretkeeper.net/protocol](https://secretkeeper.net/protocol)).
-- `meta.data.target` of every envelope repeats the host; the module rejects
+- `meta.data.target` of every envelope repeats the site; the module rejects
   envelopes meant for another service (`bad-meta`).
 
 So onboarding is: generate the mnemonic once and keep it secret
 (`node -e "import('@paymastech/sk-login-core').then(m => console.log(m.generateMnemonic().join(' ')))"`),
-start the module with `target: { site: '<host>' }`, make sure
-`https://<host>/sk/login` (and `/sk/request` with `dataRequest`) reaches
+start the module with `target: { site: '<site>' }`, make sure
+`https://<site>/sk/login` (and `/sk/request` with `dataRequest`) reaches
 it over HTTPS from the internet, put the widget on the page. No
 registration anywhere, no app release. `GET api/sk/target` publishes the
 same facts (`site`, `url`, `requestUrl`, `serverAddress`, `checkDigits`)
@@ -241,6 +243,38 @@ Apps that Secret Keeper knows by name (Tetatet) use `target: { id }` instead
 of `site`: their URL and address are built into the app and the QR carries
 `target=<id>`. A site that used to be such an entry can keep accepting
 envelopes with the old id for a while with `target.legacyTargets: ['<id>']`.
+
+### An application below the root of the host
+
+When your application does not own the root of its host (it is mounted
+under a path by a reverse proxy, or runs with a global prefix), put the
+path into the site:
+
+```ts
+target: { site: 'example.com/my_application' }
+```
+
+The QR then carries `site=example.com/my_application`, and the app posts to
+`https://example.com/my_application/sk/login` and
+`https://example.com/my_application/sk/request`. The module's routes do not
+change: `sk/login` and `sk/request` stay at the root of the application, so
+they answer under the path when a proxy strips it before your server or
+when the application sets `app.setGlobalPrefix('my_application')`. The
+`/sk/` segment itself is fixed by the protocol.
+
+- The path is one or more segments of letters, digits and `. _ ~ -`
+  separated by `/`, at most 64 characters with the leading slash; no
+  trailing slash, no `.` or `..` segment, no percent-encoding, no query.
+  The host is lower-cased, the case of the path is kept (`normalizeSite`
+  in core is the check).
+- The user sees the whole site, path included, on the consent screen of
+  the app, and the same value travels in every envelope
+  (`meta.data.target`); the server compares it with its own as a whole.
+  `example.com` and `example.com/my_application` are different services.
+- Secret Keeper builds up to 1.1.27 do not know sites with a path: they
+  refuse such a link ("update the app") and send nothing. Until your users
+  have a newer build, give the application its own host name or route
+  `/sk/*` of the host root to it and keep the bare host in `site`.
 
 ## Secrets and environment
 
@@ -272,7 +306,7 @@ The page's routes live under the prefix `api/sk` (`routePrefix` in
 | `POST init` | browser | empty | `{ sid, payloadUrl, schemeUrl, expiresAt, ttlMs, expiresInMs, qrSvg? }` |
 | `GET status?sid=` | browser | | `{ state, expiresInMs? }` for `new` and `challenged` (the time left by the server clock; the widget's countdown follows it), `{ state, reason?, message? }` for `denied`, `{ state, ...extra }` for `authenticated`, `{ state }` for `cancelled` and `expired` |
 | `POST code` | browser | `{ sid, code }` | `{ ok: true, ...extra }`, `403 { denied: true, reason, message }` or `4xx { error, message }` |
-| `GET target` | humans, agents | | `{ id, site?, v, url, requestUrl?, serverAddress, checkDigits }` |
+| `GET target` | humans, agents | | `{ id, site?, v, url, requestUrl?, serverAddress, checkDigits }`; for a site `url` and `requestUrl` are `https://<site>/sk/…` |
 | `POST request/init` | browser | `{ kind, fields? }` | `{ sid, kind, fields, payloadUrl, schemeUrl, expiresAt, ttlMs, expiresInMs, qrSvg? }` (`fields` is the request set: the asked keys in dictionary order, or the whole dictionary), `401 { error: 'unauthorized' }`, `400 { error: 'bad-kind' }`, `400 { error: 'bad-fields' }`; with `dataRequest` only |
 | `GET request/status?sid=` | browser | | `{ state, expiresInMs }` for `new` and `challenged`, `{ state }` for `cancelled` and `expired`, `{ state: 'filled', values, sender, filledAt }`; with `dataRequest` only |
 | `POST login`, `POST data` | older app builds | as `/sk/login` and `/sk/request` | aliases from the time the endpoints were per-service entries in the app |
@@ -310,10 +344,10 @@ request is marked `used`, and further `status` calls for this sid answer
 | Option | Default | Meaning |
 | --- | --- | --- |
 | `mnemonic` or `identity` | one is required | server identity |
-| `target.site` | one of `site`/`id` | the public host of the service (`example.com`): in the QR with the server address and in `meta.data.target`; the app posts to `https://<host>/sk/login` |
+| `target.site` | one of `site`/`id` | the public site of the service: a host (`example.com`), optionally with a path (`example.com/my_application`); in the QR with the server address and in `meta.data.target`; the app posts to `https://<site>/sk/login` |
 | `target.id` | one of `site`/`id` | an embedded target id instead of a site (an app built into Secret Keeper, e.g. `tetatet`) |
 | `target.legacyTargets` | | other `meta.data.target` values to accept for a while (the embedded id a site had before `site`) |
-| `target.publicUrl` | from `Host` and `X-Forwarded-Proto` | origin for `GET target` |
+| `target.publicUrl` | from `Host` and `X-Forwarded-Proto` | origin for `GET target` of a service with `id`; a `site` gives its URLs itself |
 | `access(address, { sid, ctx })` | required | `{ kind: 'granted', user }` or `{ kind: 'denied', reason, message? }`; `sid` ties the decision to the page's request (a 2FA step started for a known session), `ctx` is the browser context from `init` |
 | `onAuthenticated(user, { req, res })` | | session, cookie, token; the return value goes into the JSON for the browser |
 | `store` | `MemoryPendingStore` | request store, see "Multiple replicas" |
@@ -363,7 +397,7 @@ import { SkLogin, identityFromMnemonic, contextFromHeaders, langFromAcceptLangua
 const sk = new SkLogin({ identity: identityFromMnemonic(process.env.SK_SERVER_MNEMONIC!), site: 'example.com', access });
 
 app.post('/api/sk/init', async (req, res) => res.json(await sk.init(contextFromHeaders((h) => req.headers[h], req.socket.remoteAddress))));
-app.post('/sk/login', text(), async (req, res) => {   // the app derives this path from the host in the QR
+app.post('/sk/login', text(), async (req, res) => {   // the app derives this path from the site in the QR
   try {
     const r = await sk.handleEnvelope(req.body, langFromAcceptLanguage(req.headers['accept-language']));
     // r.kind: 'challenge' (r.armored -> text/plain) | 'code-accepted' ({ sent: true }) | 'cancelled' (204)

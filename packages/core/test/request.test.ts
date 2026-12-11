@@ -408,6 +408,34 @@ describe('data request flow', () => {
     expect((await sk.poll(sid, owner)).state).toBe('filled');
   });
 
+  it('puts the lines of the service about the request before the browser context', async () => {
+    sk = new SkDataRequest({
+      identity: server,
+      target: TARGET,
+      now: clock,
+      describe: (ctx) => [{ name: 'Browser', value: ctx.ua }],
+    });
+    const lines = [
+      { name: 'Shop', value: 'Test store' },
+      { name: 'Amount', value: '100.00 ₽' },
+    ];
+    const itemsOf = async (sid: string): Promise<unknown> => {
+      const first = await sk.handleEnvelope(app.request(sid, 'card-details', undefined, 2));
+      const armored = extractArmor((first as { armored: string }).armored);
+      return JSON.parse(decryptEnvelope({ recipient: app.keys, armored }).text).items;
+    };
+    const withBrowser = await sk.init('card-details', owner, { ip: '8.8.8.8', ua: 'Firefox' }, undefined, lines);
+    expect(await itemsOf(withBrowser.sid)).toEqual([...lines, { name: 'Browser', value: 'Firefox' }]);
+    // The lines are not a part of the link: the app reads them only from the encrypted challenge.
+    expect(withBrowser.payloadUrl).not.toContain('Test');
+    // No browser context: the lines alone.
+    const alone = await sk.init('card-details', owner, undefined, undefined, lines);
+    expect(await itemsOf(alone.sid)).toEqual(lines);
+    // A build that asks for challenge v1 gets the bare code, as before.
+    const old = await sk.init('card-details', owner, undefined, undefined, lines);
+    expect(await challenge(old.sid, 'card-details')).toMatch(/^\d{6}$/);
+  });
+
   it('restarts the TTL when the app scans (challenged)', async () => {
     const { sid } = await sk.init('login-password', owner);
     now += DEFAULT_SID_TTL_MS - 1;

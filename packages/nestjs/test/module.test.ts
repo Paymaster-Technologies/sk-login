@@ -251,7 +251,11 @@ describe('data requests (§ 4.6) over HTTP', () => {
           target: { site: TARGET, publicUrl: 'https://api.example.com/' },
           access: async (address): Promise<AccessDecision<User>> => ({ kind: 'granted', user: { address } }),
           // The owner is the page session: here a header, in a real service a cookie.
-          dataRequest: { owner: ({ req }) => (req.headers['x-session'] ? ownerKey(req.headers['x-session']) : undefined) },
+          dataRequest: {
+            owner: ({ req }) => (req.headers['x-session'] ? ownerKey(req.headers['x-session']) : undefined),
+            // What the data is for, from the session: the app shows it before the browser context.
+            items: ({ req }, kind) => (kind === 'card-details' ? [{ name: 'Order', value: `#${req.headers['x-session']}` }] : undefined),
+          },
         }),
       ],
     })
@@ -299,12 +303,15 @@ describe('data requests (§ 4.6) over HTTP', () => {
             sender: phone,
             recipientAddress: server.address,
             plaintext: '',
-            meta: requestMeta(TARGET, 'sk-data-request', sid, 'card-details', { fields }),
+            meta: requestMeta(TARGET, 'sk-data-request', sid, 'card-details', { fields, challenge: 2 }),
           }),
         )
         .expect(200);
-      const { text: code, meta } = openChallenge(first.text);
+      const { text, meta } = openChallenge(first.text);
       expect(meta.type).toBe('sk-data-challenge');
+      const { code, items } = JSON.parse(text);
+      expect(items[0]).toEqual({ name: 'Order', value: '#a' });
+      expect(items.at(-1).name).toBe('Browser');
       const status = await http.get(`/api/sk/request/status?sid=${sid}`).set('x-session', 'a').expect(200);
       expect(status.body.state).toBe('challenged');
 

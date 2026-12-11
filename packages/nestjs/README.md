@@ -34,6 +34,7 @@ import { SkLoginModule } from '@paymastech/sk-login-nestjs';
           const token = sessions.tokenFrom(req);
           return token ? ownerKey(token) : undefined;
         },
+        // items: ({ req }) => [{ name: 'Amount', value: orders.ofSession(req).amountText }],   // what the data is for, on the consent screen of the app
         // testMode: true,   // a staging environment: the app sends the values partly masked
       },
     }),

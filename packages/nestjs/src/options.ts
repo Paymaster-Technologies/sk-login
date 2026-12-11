@@ -1,9 +1,11 @@
 import type {
   AccessDecider,
+  ContextItem,
   DataRequestStore,
   Describe,
   GeoLookup,
   IdentityKeys,
+  Kind,
   Lang,
   Messages,
   PendingStore,
@@ -85,6 +87,14 @@ export interface DataRequestOptions {
    * values on `request/status`. `undefined` means no session: 401.
    */
   owner: (http: HttpPair) => string | undefined | Promise<string | undefined>;
+  /**
+   * Lines about the request for the app's consent screen: what the data is
+   * for (the shop, the amount, the order). Taken from your own session
+   * data, never from the request body: the app shows them as they are,
+   * after the service name and before the browser context. Localize them
+   * yourself. No option or an empty list: the browser context only.
+   */
+  items?: (http: HttpPair, kind: Kind) => readonly ContextItem[] | undefined | Promise<readonly ContextItem[] | undefined>;
   /** Request store; process memory by default. */
   store?: DataRequestStore;
   ttlMs?: number;

@@ -52,6 +52,11 @@ const data = new SkDataRequest({ identity, site: 'example.com' });
 const init = await data.init('card-details', ownerKey(sessionToken), ctx);   // { sid, kind, fields, payloadUrl, schemeUrl, expiresAt, ttlMs }
 // only a part of the kind dictionary (never the CVV: it is not in it); a foreign key throws, an empty list is the whole dictionary
 const part = await data.init('personal-data', ownerKey(sessionToken), ctx, ['name', 'email']);
+// what the data is for: lines for the consent screen of the app, shown as they are before the browser context
+const paid = await data.init('card-details', ownerKey(sessionToken), ctx, undefined, [
+  { name: 'Shop', value: 'Test store' },
+  { name: 'Amount', value: '100.00 USD' },
+]);
 
 // POST data (phone, text/plain): sk-data-request -> challenge envelope, sk-data / sk-data-cancel -> 204
 const r = await data.handleEnvelope(bodyText, lang);   // r.kind: 'challenge' | 'filled' | 'cancelled'

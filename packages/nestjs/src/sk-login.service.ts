@@ -1,5 +1,6 @@
 import { Inject, Injectable } from '@nestjs/common';
 import {
+  type ContextItem,
   type DataReply,
   type DataRequestInit,
   type DataRequestPoll,
@@ -87,14 +88,16 @@ export class SkLoginService<User = unknown> {
   }
 
   /** Data request plus the QR as SVG; `fields` narrows it to some keys of
-   *  the kind dictionary. Throws without the `dataRequest` option. */
+   *  the kind dictionary, `items` are the service's lines about the request
+   *  for the app's consent screen. Throws without the `dataRequest` option. */
   async initRequest(
     kind: Kind,
     owner: string,
     ctx?: RequestContext,
     fields?: readonly string[],
+    items?: readonly ContextItem[],
   ): Promise<DataRequestInit & { qrSvg?: string }> {
-    const init = await this.dataRequest().init(kind, owner, ctx, fields);
+    const init = await this.dataRequest().init(kind, owner, ctx, fields, items);
     if (this.options.qr === false) return init;
     const qrSvg = await QRCode.toString(init.payloadUrl, { type: 'svg', margin: 0, errorCorrectionLevel: 'H' });
     return { ...init, qrSvg };

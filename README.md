@@ -54,8 +54,8 @@ of the [release](https://github.com/Paymaster-Technologies/sk-login/releases/lat
 (all three at once so that `core` resolves locally):
 
 ```bash
-R=https://github.com/Paymaster-Technologies/sk-login/releases/download/v0.8.1
-npm i $R/paymastech-sk-login-core-0.8.1.tgz $R/paymastech-sk-login-nestjs-0.8.1.tgz $R/paymastech-sk-login-widget-0.8.1.tgz
+R=https://github.com/Paymaster-Technologies/sk-login/releases/download/v0.8.2
+npm i $R/paymastech-sk-login-core-0.8.2.tgz $R/paymastech-sk-login-nestjs-0.8.2.tgz $R/paymastech-sk-login-widget-0.8.2.tgz
 ```
 
 ```ts
@@ -202,6 +202,36 @@ or `{ state: 'filled', values, sender, filledAt }`; a second call after
 session (`owner` returned `undefined`) the browser routes answer `401
 { error: 'unauthorized' }`; the widget then calls `onUnauthorized` (a page
 reload by default).
+
+### What the data is for
+
+A payment page knows what the card is asked for: the shop, the amount, the
+order. Give these lines to the app, and the payer sees them on the consent
+screen before confirming, right under the name of the service:
+
+```ts
+dataRequest: {
+  owner: ({ req }) => /* ... */,
+  items: ({ req }, kind) => {
+    const order = orders.ofSession(req);
+    return [
+      { name: 'Shop', value: order.shop },
+      { name: 'Amount', value: order.amountText },   // a ready string: '100.00 USD'
+      { name: 'Order', value: order.title },
+    ];
+  },
+},
+```
+
+`items` is called on `request/init`. Take the lines from your own data
+about the session, never from the request body: the page must not be able
+to name its own amount. `name` and `value` are strings, the app shows them
+as they are and does not parse them, so format and localize them yourself
+(the page language is the best guess for the language of the app). Keep
+them short, two to four lines. They travel inside the encrypted challenge
+(protocol § 4.5, challenge v2), before the browser context lines (`describe`),
+and never in the QR. With the core package the same list is the fifth
+argument of `init`.
 
 ### Test mode
 
@@ -371,7 +401,7 @@ request is marked `used`, and further `status` calls for this sid answer
 | `messages` | ru/en | override texts (e.g. `accessDenied`) |
 | `qr` | `true` | include `qrSvg` in `init` |
 | `maxBodyBytes` | 16 KiB | envelope body limit |
-| `dataRequest` | off | data requests: `{ owner({ req, res }), store?, ttlMs?, testMode? (off), maxBodyBytes? (64 KiB) }`, see "Data request" |
+| `dataRequest` | off | data requests: `{ owner({ req, res }), items?({ req, res }, kind), store?, ttlMs?, testMode? (off), maxBodyBytes? (64 KiB) }`, see "Data request" |
 | `routePrefix` | `api/sk` | route prefix |
 
 `forRootAsync({ imports, inject, useFactory, routePrefix })` for

@@ -64,6 +64,9 @@ class PagesController {
   }
 }
 
+/** The order the card form pays for; the same lines are on the page. */
+const DEMO_ORDER = { title: 'Demo order No. 1024', amount: '100.00 USD' };
+
 const mnemonic = process.env.SK_SERVER_MNEMONIC ?? generateMnemonic().join(' ');
 
 @Module({
@@ -94,6 +97,13 @@ const mnemonic = process.env.SK_SERVER_MNEMONIC ?? generateMnemonic().join(' ');
           return token && sessions.has(token) ? ownerKey(token) : undefined;
         },
         testMode: !!process.env.SK_TEST_MODE,
+        // What the card is asked for: the app shows these lines on its
+        // consent screen. A real service takes them from the order of the
+        // session, never from the request body.
+        items: () => [
+          { name: 'Order', value: DEMO_ORDER.title },
+          { name: 'Amount', value: DEMO_ORDER.amount },
+        ],
       },
     }),
   ],

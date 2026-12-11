@@ -17,7 +17,9 @@
 //      authenticates the address; `fields` is the request set as the app
 //      understood it, the server does not check it. The reply
 //      is an sk-data-challenge envelope with a one-time code (challenge v2
-//      with the browser context when the app asks for it, as in sign-in).
+//      with the browser context when the app asks for it, as in sign-in,
+//      after the lines the service gave to init about the request itself:
+//      the shop, the amount).
 //   3. The app POSTs an sk-data envelope: the code in meta.data.code, the
 //      same `fields`, the field values as JSON in text. Code matched: the
 //      values of the keys issued for the sid wait in memory (any other key
@@ -41,6 +43,7 @@ import {
   challengePlaintext,
   challengeVersion,
   describeContext,
+  type ContextItem,
   type Describe,
   type GeoLookup,
   type RequestContext,
@@ -105,6 +108,8 @@ export interface DataPending {
   state: DataRequestState;
   /** The browser that opened the request (challenge v2). */
   ctx?: RequestContext;
+  /** The service's lines about the request (challenge v2), before the context. */
+  items?: ContextItem[];
   sender?: string;
   code?: string;
   codeAttempts: number;
@@ -199,8 +204,18 @@ export class SkDataRequest {
   /** Step 1: a new request for a record of `kind` from the session `owner`;
    *  `ctx` is the browser that opened it (challenge v2). `fields` narrows
    *  the request to some keys of the kind dictionary; an empty list is the
-   *  whole dictionary, a key outside the dictionary throws. */
-  async init(kind: Kind, owner: string, ctx?: RequestContext, fields?: readonly string[]): Promise<DataRequestInit> {
+   *  whole dictionary, a key outside the dictionary throws. `items` are
+   *  the service's lines about this request (what the data is for: the
+   *  shop, the amount, the order), ready to show: the app puts them on its
+   *  consent screen as they are, before the browser context (challenge
+   *  v2; a build that asks for v1 shows none). */
+  async init(
+    kind: Kind,
+    owner: string,
+    ctx?: RequestContext,
+    fields?: readonly string[],
+    items?: readonly ContextItem[],
+  ): Promise<DataRequestInit> {
     const set = requestFields(kind, fields);
     if (!set) {
       throw new Error(
@@ -210,7 +225,18 @@ export class SkDataRequest {
     const sid = randomBytes(24).toString('base64url');
     const createdAt = this.now();
     const expiresAt = createdAt + this.ttlMs;
-    await this.save({ sid, kind, fields: set, owner, createdAt, expiresAt, state: 'new', ctx, codeAttempts: 0 });
+    await this.save({
+      sid,
+      kind,
+      fields: set,
+      owner,
+      createdAt,
+      expiresAt,
+      state: 'new',
+      ctx,
+      ...(items?.length ? { items: [...items] } : {}),
+      codeAttempts: 0,
+    });
     // The link names the set only when the site listed keys (an empty list
     // narrows nothing). Commas stay literal, as the protocol writes them
     // (`Service.query`). `mode=test` asks the app to mask the values.
@@ -283,7 +309,14 @@ export class SkDataRequest {
       entry.sender = sender;
       entry.code = generateCode();
       entry.expiresAt = this.now() + this.ttlMs;
-      const { plaintext, challenge: cv } = challengePlaintext(entry.code, entry.ctx, lang, meta.challenge, this.describe);
+      const { plaintext, challenge: cv } = challengePlaintext(
+        entry.code,
+        entry.ctx,
+        lang,
+        meta.challenge,
+        this.describe,
+        entry.items,
+      );
       const challenge = encryptEnvelope({
         sender: this.identity,
         recipientAddress: sender,

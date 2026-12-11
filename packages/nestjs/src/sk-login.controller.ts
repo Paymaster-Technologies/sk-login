@@ -151,7 +151,8 @@ export function createSkLoginController(prefix: string): Type<unknown> {
       const set = requestFields(kind, fields);
       if (!set) return json(res, 400, { error: 'bad-fields' });
       const ctx = contextFromHeaders((n) => req.headers?.[n], remoteAddress(req), this.options.trustProxy !== false);
-      json(res, 200, await this.sk.initRequest(kind, owner, ctx, Array.isArray(fields) && fields.length ? set : undefined));
+      const items = await this.options.dataRequest.items?.({ req, res }, kind);
+      json(res, 200, await this.sk.initRequest(kind, owner, ctx, Array.isArray(fields) && fields.length ? set : undefined, items));
     }
 
     @Get(p('request/status'))

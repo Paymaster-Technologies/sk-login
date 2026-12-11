@@ -93,16 +93,18 @@ function stripIpv6Prefix(ip: string): string {
  *  (`wants` is its `challenge` from the request). We do not go above v2:
  *  we answer with v2. Without a context (a request without init, a test)
  *  v2 goes out with an empty list: the app then does not ask for
- *  confirmation. */
+ *  confirmation. `lead` are the service's own lines about the request
+ *  (data requests: the shop, the amount); they go before the context. */
 export function challengePlaintext(
   code: string,
   ctx: RequestContext | undefined,
   lang: Lang,
   wants: number,
   describe: Describe,
+  lead: readonly ContextItem[] = [],
 ): { plaintext: string; challenge: number } {
   if (wants < CHALLENGE_V2) return { plaintext: code, challenge: CHALLENGE_V1 };
-  const items = ctx ? describe(ctx, lang) : [];
+  const items = [...lead, ...(ctx ? describe(ctx, lang) : [])];
   return { plaintext: JSON.stringify({ code, items }), challenge: CHALLENGE_V2 };
 }
 

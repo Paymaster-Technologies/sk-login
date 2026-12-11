@@ -27,14 +27,15 @@ root) and its server address, the app derives the endpoints from the site
 and encrypts to the address, like to a contact who showed their QR. See
 ["How the app finds your server"](#how-the-app-finds-your-server).
 
-The repository is a monorepo of three packages and an example:
+The repository is a monorepo of four packages and an example:
 
 | Package | What it is |
 | --- | --- |
 | [`@paymastech/sk-login-core`](packages/core) | Framework-agnostic protocol: envelope cryptography, sign-in requests (`SkLogin`), data requests (`SkDataRequest`), challenge code, verification, stores. |
 | [`@paymastech/sk-login-nestjs`](packages/nestjs) | NestJS module: `SkLoginModule.forRoot(...)` mounts the sign-in routes (and the data request routes when configured) and provides `SkLoginService`. |
 | [`@paymastech/sk-login-widget`](packages/widget) | Browser popups: sign-in (QR, "with the app" button, waiting, manual code, refusal, timeout) and "fill from Secret Keeper". Own transport, `complete` step and inline mode for second-factor pages. No framework, ESM plus a single IIFE file. |
-| [`examples/nestjs-demo`](examples/nestjs-demo) | Working application: module + widget + cookie session + a card form filled from the vault, plus a phone emulation for development. |
+| [`@paymastech/sk-login-redis`](packages/redis) | Request store in Redis for a service on several replicas: atomic by revision, entries encrypted with a key derived from the server seed phrase. See ["Running in a cluster"](#running-in-a-cluster). |
+| [`examples/nestjs-demo`](examples/nestjs-demo) | Working application: module + widget + cookie session + a card form filled from the vault, events instead of polling, optionally several replicas on one Redis, plus a phone emulation for development. |
 
 Adapters for other frameworks (Express, Fastify, Next.js, Koa) are built
 on top of `core` in a few dozen lines, see ["Other frameworks"](#other-frameworks).
@@ -51,11 +52,13 @@ npm i @paymastech/sk-login-nestjs @paymastech/sk-login-widget
 
 Until the packages are published to npm, install them from the tarballs
 of the [release](https://github.com/Paymaster-Technologies/sk-login/releases/latest)
-(all three at once so that `core` resolves locally):
+(all at once so that `core` resolves locally):
 
 ```bash
-R=https://github.com/Paymaster-Technologies/sk-login/releases/download/v0.8.2
-npm i $R/paymastech-sk-login-core-0.8.2.tgz $R/paymastech-sk-login-nestjs-0.8.2.tgz $R/paymastech-sk-login-widget-0.8.2.tgz
+R=https://github.com/Paymaster-Technologies/sk-login/releases/download/v0.9.0
+npm i $R/paymastech-sk-login-core-0.9.0.tgz $R/paymastech-sk-login-nestjs-0.9.0.tgz $R/paymastech-sk-login-widget-0.9.0.tgz
+# a service on several replicas: plus the Redis store
+npm i $R/paymastech-sk-login-redis-0.9.0.tgz ioredis
 ```
 
 ```ts
@@ -369,7 +372,8 @@ Without `dataRequest` these routes answer `404 { error: 'not-configured' }`.
 | `kind-mismatch` | 400 | (data request) the app sent a record of another kind than the one requested, or values that are not a JSON object of strings |
 
 Flow: the browser calls `init`, draws a QR with `payloadUrl`, polls
-`status` every 2 s. The app scans the QR, sends an `sk-login` envelope to
+`status` every 2 s (or waits for a signal, see "Events instead of
+polling"). The app scans the QR, sends an `sk-login` envelope to
 `/sk/login`, receives an envelope with a 6-digit code and the browser context
 (IP, browser, OS, geo if `geo` is set) and shows it to the user. The user
 confirms in the app: the app sends `sk-login-code`, the server calls
@@ -393,15 +397,16 @@ request is marked `used`, and further `status` calls for this sid answer
 | `target.publicUrl` | from `Host` and `X-Forwarded-Proto` | origin for `GET target` of a service with `id`; a `site` gives its URLs itself |
 | `access(address, { sid, ctx })` | required | `{ kind: 'granted', user }` or `{ kind: 'denied', reason, message? }`; `sid` ties the decision to the page's request (a 2FA step started for a known session), `ctx` is the browser context from `init` |
 | `onAuthenticated(user, { req, res })` | | session, cookie, token; the return value goes into the JSON for the browser |
-| `store` | `MemoryPendingStore` | request store, see "Multiple replicas" |
+| `store` | `MemoryPendingStore` | request store; a shared one is required on several replicas, see "Running in a cluster" |
+| `onState({ sid, state })` | | a request changed its state: signal the page over your own channel instead of polling, see "Events instead of polling" |
 | `ttlMs` | 120000 | sid lifetime |
-| `trustProxy` | `true` | take the IP from the last `X-Forwarded-For` entry |
+| `trustProxy` | `true` | how many of your own proxies stand in front: `true` is one (the IP is the last `X-Forwarded-For` entry), `2` for a balancer and an ingress (the second entry from the end), `false` ignores the header |
 | `geo(ip)` | | asynchronous city and country lookup for the context shown in the app |
 | `describe(ctx, lang)` | built-in | fully custom context lines |
 | `messages` | ru/en | override texts (e.g. `accessDenied`) |
 | `qr` | `true` | include `qrSvg` in `init` |
 | `maxBodyBytes` | 16 KiB | envelope body limit |
-| `dataRequest` | off | data requests: `{ owner({ req, res }), items?({ req, res }, kind), store?, ttlMs?, testMode? (off), maxBodyBytes? (64 KiB) }`, see "Data request" |
+| `dataRequest` | off | data requests: `{ owner({ req, res }), items?({ req, res }, kind), store?, onState?({ sid, state, owner }), ttlMs?, testMode? (off), maxBodyBytes? (64 KiB) }`, see "Data request" |
 | `routePrefix` | `api/sk` | route prefix |
 
 `forRootAsync({ imports, inject, useFactory, routePrefix })` for
@@ -409,26 +414,174 @@ ConfigService and other dependencies. `SkLoginService` is exported: through
 it you can call `init`/`poll`/`submitCode` from your own controllers if the
 standard routes do not fit.
 
-## Multiple replicas
+## Running in a cluster
 
-A request lives for 2 minutes and spans three requests from two different
-clients (the browser and the phone). With `MemoryPendingStore` they must
-land on the same process. With several instances you need sticky sessions
-by `sid` or your own `PendingStore` on top of Redis/a database:
+A request lives for 2 minutes and spans several HTTP requests from two
+different clients: the browser (`init`, `status`) and the phone (the
+envelopes to `/sk/login` and `/sk/request`). The phone comes from its own
+network and knows nothing about the browser's connection, so no balancer
+rule (sticky sessions, IP hash, a cookie) can bring both to one process.
+With more than one replica the requests must live in a store all replicas
+share. The default `MemoryPendingStore` is for a single process only.
+
+### Redis
+
+```bash
+npm i @paymastech/sk-login-redis ioredis
+```
 
 ```ts
-interface PendingStore<User> {
-  get(sid: string): Promise<Pending<User> | undefined>;
-  set(entry: Pending<User>, ttlMs: number): Promise<void>;
-  delete(sid: string): Promise<void>;
+import { Redis } from 'ioredis';
+import { identityFromMnemonic } from '@paymastech/sk-login-core';
+import { RedisSidStore } from '@paymastech/sk-login-redis';
+
+const redis = new Redis(process.env.REDIS_URL!);
+const identity = identityFromMnemonic(process.env.SK_SERVER_MNEMONIC!);
+
+SkLoginModule.forRoot({
+  identity,
+  target: { site: 'example.com' },
+  access,
+  store: new RedisSidStore({ redis, identity }),
+  dataRequest: { owner, store: new RedisSidStore({ redis, identity }) },
+});
+```
+
+What this gives and what it asks for:
+
+- **Writes are atomic.** Every change of a request is written under the
+  revision it was read with (one Lua script). Two replicas that handle
+  requests for the same sid at the same moment cannot both win: the limit
+  of 5 code attempts holds, a second phone is refused, the session and the
+  vault record are handed to the page exactly once.
+- **Redis does not see the data.** Between the app's envelope and the
+  page's poll a data request holds what the user sent: a card number, a
+  password. The entry is encrypted with a key derived from the server seed
+  phrase; Redis keeps the sid, the revision and the time to live. After
+  the page picks the result up, the key is deleted.
+- **One seed phrase for all replicas.** The app encrypts to the address in
+  the QR, and any replica must be able to open the envelope and the stored
+  request. Every pod gets the same `SK_SERVER_MNEMONIC`.
+- **Clocks in sync.** A replica compares the deadline of a request with
+  its own clock; a skew between pods shifts the 2 minutes by as much.
+- The admitted `user` is stored with the request until the page picks the
+  session up: it must survive JSON.
+
+### A store of your own
+
+Any store works (SQL, another key-value database) if it keeps this
+contract:
+
+```ts
+interface SidStore<Entry extends { sid: string; rev: number }> {
+  get(sid: string): Promise<Entry | undefined>;
+  set(entry: Entry, ttlMs: number, expectedRev?: number): Promise<boolean>;
+  delete(sid: string, expectedRev?: number): Promise<boolean>;
 }
 ```
 
-`Pending` is a flat JSON-serializable object (`sid`, `state`, `createdAt`,
-`expiresAt`, `ctx`, `sender`, `code`, `codeAttempts`, `user`, `denied`);
-`set` can be implemented as `SET sid json PX ttlMs`. Data requests use the
-same shape of store (`DataRequestStore = SidStore<DataPending>`), passed as
-`dataRequest.store`.
+`PendingStore<User>` is `SidStore<Pending<User>>`, `DataRequestStore` is
+`SidStore<DataPending>`. With `expectedRev` a write or a delete goes
+through only if the stored entry has exactly that `rev`; otherwise nothing
+changes and the answer is `false`. The comparison and the write must be one
+atomic step of the store: `UPDATE … WHERE sid = ? AND rev = ?` and the
+affected row count in SQL, a script or a transaction elsewhere. A `get`
+followed by a `set` is not atomic. Without `expectedRev` the operation is
+unconditional and answers `true`. The store never changes `rev` itself and
+drops an entry after `ttlMs`.
+
+`get` returns a copy and `set` keeps one: the entries are flat JSON
+(`JSON.stringify` is enough). Encrypt what you store with `EntrySeal` from
+the core (`new EntrySeal(identity).seal(entry)` gives a string,
+`open(sid, sealed)` the entry back): the same encryption the Redis package
+uses. `packages/core/test/store-contract.ts` is the test suite both built-in
+stores pass; run it against yours.
+
+### Events instead of polling
+
+By default the page asks `status` every 2 seconds while the popup is open.
+On a busy service that is a steady stream of requests that mostly answer
+"nothing yet". The module can tell you the moment a request changes:
+
+```ts
+SkLoginModule.forRoot({
+  // …
+  onState: ({ sid, state }) => bus.publish(sid),
+  dataRequest: { owner, onState: ({ sid, state, owner }) => bus.publish(sid) },
+});
+```
+
+`onState` is called after a change is stored: `challenged` (the app
+scanned), then `authenticated` / `denied` / `cancelled` for a sign-in or
+`filled` / `cancelled` for a data request. Deliver it to the page over
+whatever channel you have (Server-Sent Events, a websocket); the widget
+takes a `subscribe` function and asks `status` when signalled, see
+["Events instead of polling"](packages/widget/README.md#events-instead-of-polling)
+in the widget README.
+
+Two rules keep this as safe as polling:
+
+- **The event is only a signal.** It has no user, no session and no
+  values, and the bus must not carry them either. The page reacts by
+  calling `status` with its own session, and only the session that opened
+  the request gets the result. Whoever listens to the channel learns that
+  something happened to a sid.
+- **The signal has to reach the right replica.** The app posts to one
+  replica, the page holds its event stream on another. Publish the sid on
+  a bus all replicas listen to (Redis pub/sub, your message broker) and
+  let each replica wake the streams it holds.
+
+The [demo](examples/nestjs-demo) does exactly this in about fifty lines:
+an SSE route fed by `onState`, through Redis pub/sub when `REDIS_URL` is
+set (`src/cluster.ts`). A hook that throws does not fail the app's request,
+and the widget still asks `status` every 15 seconds as a safety net.
+
+### Behind several proxies
+
+The app shows the user where the request came from, so the server needs
+the browser's real IP. Each of your proxies appends the address it got the
+request from to `X-Forwarded-For`. Behind one proxy the browser is the last
+entry (`trustProxy: true`, the default). Behind two, for example an
+external balancer and then a Kubernetes ingress, it is the second from the
+end: set `trustProxy: 2`. Entries further to the left were sent by the
+client and are not trusted. `trustProxy: false` takes the connection
+address.
+
+### A server of your own
+
+If you implement the protocol yourself instead of using these packages
+(another language, your own request model), the cryptography is the easy
+part. These are the properties the packages keep and a custom server has
+to keep too:
+
+1. **The sid is random and one-time.** At least 128 bits from a
+   cryptographic generator, a new one for every `init`. Do not reuse an id
+   you already have (an order or payment number): the sid is in the QR and
+   in the link, and whoever knows it can start the exchange from their own
+   phone. A repeated `init` for the same payment issues a new sid.
+2. **The values go to the page that asked, once.** Bind the request to the
+   page session at `init` and hand the record only to that session; then
+   wipe it. Knowing the sid alone must not be enough to read the values.
+3. **A push channel carries a signal, not the data.** If the page learns
+   about the result over a websocket, send "the request changed" and let
+   the page fetch the values with its session. A subscription by sid or by
+   an order number is not an authorization.
+4. **One phone per request, a limited number of code attempts.** The first
+   `sk-data-request` (or `sk-login`) takes the sid, a second one gets
+   `409 in-progress`. After 5 wrong codes the request is dropped. On
+   several replicas both checks must be atomic in the shared store.
+5. **Check every envelope.** `meta.data.target` is your site, `v` is 1,
+   the data envelope comes from the same sender address as the request
+   envelope, the kind is the one you asked for, and only the keys you
+   asked for are taken from the values.
+6. **Say what the data is for.** Put the lines about the request (the
+   shop, the amount, the order) into `items` of the challenge, from your
+   own data about the order and never from what the page sent. See
+   ["What the data is for"](#what-the-data-is-for).
+7. **Do not keep the values.** In memory until the hand-over, or encrypted
+   in the shared store with a short lifetime; never in logs.
+8. **A stand runs in the test mode.** `mode=test` in the link makes the
+   app send masked values, see ["Test mode"](#test-mode).
 
 ## Other frameworks
 
@@ -459,11 +612,15 @@ needed, it can be built following `packages/nestjs/src/sk-login.controller.ts`.
 
 ```bash
 npm i
+npm run build      # dist for core, redis, nestjs, widget
 npm run check      # tsc for all packages + vitest
-npm run build      # dist for core, nestjs, widget
+REDIS_URL=redis://127.0.0.1:6379 npm run check   # the same plus the Redis store against a live Redis (skipped without it)
 npm run demo       # http://localhost:3000, random mnemonic
 DEMO_FAKE_PHONE=1 npm run demo   # plus POST /demo/phone?sid=… instead of a phone
 SK_TEST_MODE=1 npm run demo      # data requests in the test mode: the app sends masked values
+# several replicas on one Redis: the same mnemonic, different ports
+REDIS_URL=redis://127.0.0.1:6379 SK_SERVER_MNEMONIC="…" PORT=3000 npm run demo
+REDIS_URL=redis://127.0.0.1:6379 SK_SERVER_MNEMONIC="…" PORT=3001 npm run demo
 ```
 
 The envelope cryptography (`packages/core/src/crypto`) is synced from the

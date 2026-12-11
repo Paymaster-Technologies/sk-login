@@ -23,14 +23,18 @@ export {
   type Texts,
 } from './login.js';
 export {
+  SkUnauthorizedError,
+  httpRequestTransport,
   mountSkRequest,
   requestTexts,
   type RequestInitResponse,
+  type RequestStatusResponse,
   type RequestTexts,
   type SkFilled,
   type SkRequestOpenOptions,
+  type SkRequestTransport,
   type SkRequestWidget,
   type SkRequestWidgetOptions,
 } from './request.js';
-export { type CloseReason, type Lang, type SheetOptions, type SheetTexts, sheetTexts } from './sheet.js';
+export { type CloseReason, type Lang, type SheetOptions, type SheetTexts, type Subscribe, sheetTexts } from './sheet.js';
 export { SK_LOGO } from './logo.js';

@@ -106,7 +106,8 @@ export interface SheetOptions {
   headers?: Record<string, string>;
   /** `credentials` for fetch; defaults to `same-origin`. Use `include` for an API on another domain. */
   credentials?: RequestCredentials;
-  /** Polling interval, ms. */
+  /** Polling interval, ms. With a transport that has `subscribe` the status
+   *  is asked on a signal, and by the clock only as a safety net (every 15 s). */
   pollMs?: number;
   /** Render inline into this element instead of a modal dialog. */
   container?: HTMLElement;
@@ -193,6 +194,24 @@ export function infoViewHtml(name: string, icon: string, text: string, button: s
     </section>`;
 }
 
+/**
+ * A push channel instead of polling (`subscribe` of a transport): tell the
+ * widget that the request `sid` may have changed its state. The widget then
+ * asks `status`, as a poll would: the signal itself carries nothing, so
+ * the channel needs no secrecy beyond not being writable by strangers.
+ * Call `onSignal` on every server event for the sid and also when the
+ * channel connects or reconnects (an event may have passed meanwhile).
+ * Return a function that closes the channel; the widget calls it when the
+ * request is over or the sheet closes.
+ */
+export type Subscribe = (sid: string, onSignal: () => void) => (() => void) | void;
+
+/** Fetch options of a call to the module when the page set neither `headers` nor `credentials`. */
+export const plainFetchOpts = (init: RequestInit = {}): RequestInit => ({ cache: 'no-store', credentials: 'same-origin', ...init });
+
+/** With a subscription the status is still asked by the clock, rarely: a lost signal must not hang the sheet. */
+const SUBSCRIBED_POLL_MS = 15_000;
+
 export interface Sheet {
   /** The dialog, or the inline root when `container` is set. */
   root: HTMLElement;
@@ -201,7 +220,6 @@ export interface Sheet {
   uid: string;
   api: string;
   logo: string;
-  pollMs: number;
   el<T extends HTMLElement = HTMLElement>(ref: string): T;
   fetchOpts(init?: RequestInit): RequestInit;
   /** Current view name. */
@@ -219,7 +237,6 @@ export interface Sheet {
   renew(): void;
   /** The server said how much time is left: the countdown follows it, no clock comparison. */
   sync(expiresInMs: number): void;
-  alive(): boolean;
   /** Half the TTL has passed without an answer. */
   late(): boolean;
   isExpired(): boolean;
@@ -227,7 +244,18 @@ export interface Sheet {
   /** The code expired or the server is unreachable: the nested sheet with
    *  "Refresh". If the TTL ran out after the scan, the final "timeout" view. */
   expire(reason?: ExpireReason): void;
-  /** Stop timers (polling is the owner's; it is stopped via `onStop`). */
+  /**
+   * Follow the request until its deadline (then `expire`): call `check`
+   * every `pollMs`, or, with `subscribe`, on its signals and by the clock
+   * only rarely. Checks do not overlap: one that falls on a call in flight
+   * runs after it. One request at a time: a new call replaces the previous one.
+   */
+  watch(sid: string, check: () => Promise<unknown>, subscribe?: Subscribe): void;
+  /** Stop following the request (the countdown goes on). */
+  unwatch(): void;
+  /** A request is being followed: an answer that arrives when it is not is about the past. */
+  watching(): boolean;
+  /** Stop the timers and the watch. */
   stop(): void;
   open(): void;
   /** Close (dialog) or hide (inline) by the person or the page: runs `onBeforeClose`
@@ -238,9 +266,8 @@ export interface Sheet {
   /** While locked the sheet ignores close: the close button, Esc, the scrim and `close()`. */
   lock(on: boolean): void;
   destroy(): void;
-  /** The owner's polling loop and request start. */
+  /** The owner's request start. */
   onRefresh(cb: () => void): void;
-  onStop(cb: () => void): void;
   /** Called by `close()` before the sheet closes; return `false` to keep it open and take over. */
   onBeforeClose(cb: () => boolean | void): void;
 }
@@ -340,7 +367,6 @@ export function createSheet(cfg: SheetConfig): Sheet {
   /** Set by `close()` / `done()` right before the dialog closes; `reopen` and `destroy` leave it unset. */
   let closeReason: CloseReason | null = null;
   let refresh: () => void = () => {};
-  let stopOwner: () => void = () => {};
   let beforeClose: () => boolean | void = () => {};
 
   const isOpen = () => (dialog ? dialog.open : inlineOpen);
@@ -411,8 +437,50 @@ export function createSheet(cfg: SheetConfig): Sheet {
     }, OPEN_APP_GRACE_MS);
   };
 
+  let watchTimer: number | undefined;
+  let unsubscribe: (() => void) | void;
+
+  const unwatch = () => {
+    if (watchTimer) window.clearInterval(watchTimer);
+    watchTimer = undefined;
+    unsubscribe?.();
+    unsubscribe = undefined;
+  };
+
+  const watch = (sid: string, check: () => Promise<unknown>, subscribe?: Subscribe) => {
+    unwatch();
+    // One status call at a time. The server hands the outcome over once: of two calls in flight one
+    // gets it and the other gets "expired", and the answers may come back in either order. Signals
+    // come in bursts (the app sends its request and the answer back to back), so a signal or a tick
+    // during a call asks for one more call after it.
+    let busy = false;
+    let again = false;
+    const run = async () => {
+      // A signal that arrives after the watch ended is about a request that is over.
+      if (watchTimer !== mine) return;
+      // The deadline is checked by the clock even while a call hangs.
+      if (!alive()) return expire();
+      if (busy) {
+        again = true;
+        return;
+      }
+      busy = true;
+      try {
+        do {
+          again = false;
+          await check();
+        } while (again && watchTimer === mine && alive());
+      } finally {
+        busy = false;
+      }
+    };
+    watchTimer = window.setInterval(run, subscribe ? Math.max(pollMs, SUBSCRIBED_POLL_MS) : pollMs);
+    const mine = watchTimer;
+    unsubscribe = subscribe?.(sid, run);
+  };
+
   const stop = () => {
-    stopOwner();
+    unwatch();
     if (ttlTimer) window.clearInterval(ttlTimer);
     ttlTimer = undefined;
     cancelWatchOpen();
@@ -565,12 +633,10 @@ export function createSheet(cfg: SheetConfig): Sheet {
     uid,
     api,
     logo,
-    pollMs,
     el,
     fetchOpts: (init: RequestInit = {}): RequestInit => ({
-      cache: 'no-store',
-      credentials: options.credentials ?? 'same-origin',
-      ...init,
+      ...plainFetchOpts(init),
+      ...(options.credentials && { credentials: options.credentials }),
       headers: { ...options.headers, ...(init.headers as Record<string, string> | undefined) },
     }),
     current: () => current,
@@ -580,11 +646,13 @@ export function createSheet(cfg: SheetConfig): Sheet {
     showQr,
     renew,
     sync,
-    alive,
     late,
     isExpired,
     isOpen,
     expire,
+    watch,
+    unwatch,
+    watching: () => watchTimer !== undefined,
     stop,
     open,
     close,
@@ -602,9 +670,6 @@ export function createSheet(cfg: SheetConfig): Sheet {
     },
     onRefresh: (cb) => {
       refresh = cb;
-    },
-    onStop: (cb) => {
-      stopOwner = cb;
     },
     onBeforeClose: (cb) => {
       beforeClose = cb;

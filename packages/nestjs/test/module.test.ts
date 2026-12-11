@@ -420,4 +420,66 @@ describe('data requests (§ 4.6) over HTTP', () => {
       await below.close();
     }
   });
+
+  it('a cluster setup: state events for a push channel, the browser IP behind two proxies', async () => {
+    const events: unknown[] = [];
+    @Module({
+      imports: [
+        SkLoginModule.forRoot<User>({
+          mnemonic: MNEMONIC,
+          target: { site: TARGET },
+          access: async (address): Promise<AccessDecision<User>> => ({ kind: 'granted', user: { address } }),
+          onState: (event) => void events.push(event),
+          // A balancer, then an ingress: the browser is the second X-Forwarded-For entry from the end.
+          trustProxy: 2,
+          describe: (ctx) => [{ name: 'IP', value: ctx.ip }],
+          dataRequest: {
+            owner: ({ req }) => (req.headers['x-session'] ? ownerKey(req.headers['x-session']) : undefined),
+            onState: (event) => void events.push(event),
+          },
+        }),
+      ],
+    })
+    class ClusterModule {}
+    const ref = await Test.createTestingModule({ imports: [ClusterModule] }).compile();
+    const cluster = ref.createNestApplication();
+    await cluster.init();
+    try {
+      const http = request(cluster.getHttpServer());
+      const forwarded = '6.6.6.6, 2.2.2.2, 10.0.0.1';
+
+      const init = await http.post('/api/sk/init').set('x-forwarded-for', forwarded).expect(200);
+      const ch = await http.post('/sk/login').set('content-type', 'text/plain').send(envelope('sk-login', init.body.sid, '', 2)).expect(200);
+      const challenge = JSON.parse(openChallenge(ch.text).text);
+      expect(challenge.items).toEqual([{ name: 'IP', value: '2.2.2.2' }]);
+      await http.post('/sk/login').set('content-type', 'text/plain').send(envelope('sk-login-code', init.body.sid, challenge.code)).expect(200);
+
+      const asked = await http.post('/api/sk/request/init').set('x-session', 'a').set('x-forwarded-for', forwarded).send({ kind: 'card-details' }).expect(200);
+      const data = (type: string, plaintext: string, extra: { code?: string; challenge?: number } = {}) =>
+        encryptEnvelope({
+          sender: phone,
+          recipientAddress: server.address,
+          plaintext,
+          meta: requestMeta(TARGET, type, asked.body.sid, 'card-details', { fields: asked.body.fields, ...extra }),
+        });
+      const first = await http.post('/sk/request').set('content-type', 'text/plain').send(data('sk-data-request', '', { challenge: 2 })).expect(200);
+      const asks = JSON.parse(openChallenge(first.text).text);
+      expect(asks.items).toEqual([{ name: 'IP', value: '2.2.2.2' }]);
+      await http
+        .post('/sk/request')
+        .set('content-type', 'text/plain')
+        .send(data('sk-data', JSON.stringify({ pan: '4111 1111 1111 1111' }), { code: asks.code }))
+        .expect(204);
+
+      expect(events).toEqual([
+        { sid: init.body.sid, state: 'challenged' },
+        { sid: init.body.sid, state: 'authenticated' },
+        { sid: asked.body.sid, state: 'challenged', owner: ownerKey('a') },
+        { sid: asked.body.sid, state: 'filled', owner: ownerKey('a') },
+      ]);
+      expect(JSON.stringify(events)).not.toContain('4111');
+    } finally {
+      await cluster.close();
+    }
+  });
 });

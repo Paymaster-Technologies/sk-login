@@ -535,3 +535,81 @@ describe('data request flow', () => {
     expect(KINDS['personal-data']).toEqual(['name', 'birthdate', 'phone', 'email', 'address']);
   });
 });
+
+// A shared store hands out copies: two requests may read the same record.
+describe('several requests for one sid at once', () => {
+  const outcomes = async (calls: Promise<unknown>[]) =>
+    (await Promise.allSettled(calls)).map((r) => {
+      if (r.status === 'fulfilled') return 'ok';
+      const e = r.reason as LoginError;
+      return `${e.status} ${e.code}`;
+    });
+  const count = (list: string[], what: string) => list.filter((x) => x === what).length;
+
+  it('counts every wrong code, however many arrive together', async () => {
+    const { sid } = await sk.init('card-details', owner);
+    await challenge(sid, 'card-details');
+    const wrong = () => sk.handleEnvelope(app.data(sid, 'card-details', '0000000', samples['card-details']));
+    const got = await outcomes(Array.from({ length: 12 }, wrong));
+    expect(count(got, '400 code-invalid')).toBe(MAX_CODE_ATTEMPTS - 1);
+    expect(count(got, '410 code-invalid')).toBe(1);
+    expect(count(got, '404 sid-expired')).toBe(12 - MAX_CODE_ATTEMPTS);
+  });
+
+  it('two phones scan one QR: one gets the challenge, the other is told the request is taken', async () => {
+    const other = new FakeApp(deriveIdentityKeys(generateMnemonic()), server.address);
+    const { sid } = await sk.init('card-details', owner);
+    const got = await outcomes([
+      sk.handleEnvelope(app.request(sid, 'card-details')),
+      sk.handleEnvelope(other.request(sid, 'card-details')),
+    ]);
+    expect(got.sort()).toEqual(['409 in-progress', 'ok']);
+  });
+
+  it('hands the values to one of several polls of the owner', async () => {
+    const { sid } = await sk.init('card-details', owner);
+    const code = await challenge(sid, 'card-details');
+    await sk.handleEnvelope(app.data(sid, 'card-details', code, samples['card-details']));
+    const polls = await Promise.all(Array.from({ length: 5 }, () => sk.poll(sid, owner)));
+    expect(polls.filter((p) => p.state === 'filled')).toHaveLength(1);
+    expect(polls.filter((p) => p.state === 'expired')).toHaveLength(4);
+  });
+
+  it('the app sends its data twice: the second envelope finds the request taken', async () => {
+    const { sid } = await sk.init('card-details', owner);
+    const code = await challenge(sid, 'card-details');
+    const send = () => sk.handleEnvelope(app.data(sid, 'card-details', code, samples['card-details']));
+    expect((await outcomes([send(), send()])).sort()).toEqual(['409 in-progress', 'ok']);
+  });
+});
+
+describe('onState', () => {
+  it('reports every new state with the owner and without the values; a failing hook fails nothing', async () => {
+    const events: unknown[] = [];
+    sk = new SkDataRequest({
+      identity: server,
+      site: TARGET,
+      now: clock,
+      onState: (event) => {
+        events.push(event);
+        throw new Error('the bus is down');
+      },
+    });
+    const { sid } = await sk.init('card-details', owner);
+    const code = await challenge(sid, 'card-details');
+    // A wrong code changes the record but not the state: no event.
+    await failsWith(() => sk.handleEnvelope(app.data(sid, 'card-details', '0000000', samples['card-details'])), 400, 'code-invalid');
+    await sk.handleEnvelope(app.data(sid, 'card-details', code, samples['card-details']));
+    const cancelled = await sk.init('card-details', stranger);
+    await challenge(cancelled.sid, 'card-details');
+    await sk.handleEnvelope(app.cancel(cancelled.sid));
+    expect(events).toEqual([
+      { sid, state: 'challenged', owner },
+      { sid, state: 'filled', owner },
+      { sid: cancelled.sid, state: 'challenged', owner: stranger },
+      { sid: cancelled.sid, state: 'cancelled', owner: stranger },
+    ]);
+    // The page still gets the values with its session.
+    expect((await sk.poll(sid, owner)).state).toBe('filled');
+  });
+});

@@ -71,8 +71,18 @@ taken from the app's answer; any other key is ignored, so an app build that
 predates `fields` and sends the whole record keeps working. See "Data
 request" in the repository README.
 
+Several replicas need a shared request store: `store` of both classes takes
+any `SidStore` (`get`, `set(entry, ttlMs, expectedRev?)`, `delete(sid,
+expectedRev?)`, both conditional on the revision and atomic);
+`@paymastech/sk-login-redis` is a ready one. `onState` of both classes
+reports every stored change of a request (`{ sid, state }`, plus `owner`
+for a data request), to signal the page instead of polling. `EntrySeal`
+encrypts an entry for a store outside the process with a key derived from
+the server identity. See "Running in a cluster" in the repository README.
+
 Exports: `SkLogin`, `SkDataRequest`, `LoginError`, `MemoryPendingStore`,
-`MemorySidStore`, `PendingStore`, `DataRequestStore`, `SidStore` (for Redis),
+`MemorySidStore`, `PendingStore`, `DataRequestStore`, `SidStore`, `SidEntry`,
+`changeEntry`, `EntrySeal`, `LoginStateEvent`, `DataStateEvent`,
 `KINDS`, `isKind`, `requestFields`, `ownerKey`, `resolveService`, `normalizeSite`, `SITE_HOST_RE`, `SITE_PATH_RE`, `TargetInfo`, `contextFromHeaders`, `describeContext`,
 `parseUserAgent`, `langFromAcceptLanguage`, `identityFromMnemonic`,
 `generateMnemonic`, `deriveIdentityKeys`, `keyCheckDigits`, `encryptEnvelope`,

@@ -57,7 +57,7 @@ export function createSkLoginController(prefix: string): Type<unknown> {
 
     @Post(p('init'))
     async init(@Req() req: any, @Res() res: Reply) {
-      const ctx = contextFromHeaders((n) => req.headers?.[n], remoteAddress(req), this.options.trustProxy !== false);
+      const ctx = contextFromHeaders((n) => req.headers?.[n], remoteAddress(req), this.options.trustProxy ?? true);
       const init = await this.sk.init(ctx);
       json(res, 200, init);
     }
@@ -150,7 +150,7 @@ export function createSkLoginController(prefix: string): Type<unknown> {
       // nothing else; no list or an empty one asks for the whole dictionary.
       const set = requestFields(kind, fields);
       if (!set) return json(res, 400, { error: 'bad-fields' });
-      const ctx = contextFromHeaders((n) => req.headers?.[n], remoteAddress(req), this.options.trustProxy !== false);
+      const ctx = contextFromHeaders((n) => req.headers?.[n], remoteAddress(req), this.options.trustProxy ?? true);
       const items = await this.options.dataRequest.items?.({ req, res }, kind);
       json(res, 200, await this.sk.initRequest(kind, owner, ctx, Array.isArray(fields) && fields.length ? set : undefined, items));
     }

@@ -470,23 +470,101 @@ describe('sign-in flow', () => {
     expect(await state(sid)).toBe('new');
   });
 
-  it('works through a JSON round-tripping store (as Redis would)', async () => {
-    // A store that loses references: every record is serialized.
-    const inner = new MemoryPendingStore<User>(clock);
+  it('reports every new state to onState after it is stored; a failing hook fails nothing', async () => {
+    const seen: string[] = [];
+    const store = new MemoryPendingStore<User>(clock);
     login = make({
-      store: {
-        get: async (sid) => {
-          const e = await inner.get(sid);
-          return e && JSON.parse(JSON.stringify(e));
-        },
-        set: (e, ttl) => inner.set(JSON.parse(JSON.stringify(e)), ttl),
-        delete: (sid) => inner.delete(sid),
+      store,
+      onState: async ({ sid, state }) => {
+        // The change is already in the store when the hook runs.
+        seen.push(`${state}:${(await store.get(sid))?.state}`);
+        throw new Error('the bus is down');
       },
     });
-    const { sid } = await login.init({ ip: '1.2.3.4', ua: 'x' });
+    const { sid } = await login.init();
+    const first = await login.handleEnvelope(app.request(sid));
+    const code = app.codeFrom(armoredOf(first), sid);
+    // A wrong code changes the record but not the state: no event.
+    await failsWith(() => login.submitCode(sid, '0000000'), 400, 'code-invalid');
+    await login.handleEnvelope(app.codeEnvelope(sid, code));
+    expect(seen).toEqual(['challenged:challenged', 'authenticated:authenticated']);
+
+    seen.length = 0;
+    const stranger = new FakeApp(deriveIdentityKeys(generateMnemonic()), server.address);
+    const denied = await login.init();
+    const ch = await login.handleEnvelope(stranger.request(denied.sid));
+    await failsWith(() => login.handleEnvelope(stranger.codeEnvelope(denied.sid, stranger.codeFrom(armoredOf(ch), denied.sid))), 403);
+    const cancelled = await login.init();
+    await login.handleEnvelope(app.request(cancelled.sid));
+    await login.handleEnvelope(app.cancel(cancelled.sid));
+    expect(seen).toEqual(['challenged:challenged', 'denied:denied', 'challenged:challenged', 'cancelled:cancelled']);
+  });
+});
+
+// A shared store hands out copies: two requests may read the same record.
+// The memory store behaves the same way, so these races are real here too.
+describe('several requests for one sid at once', () => {
+  const outcomes = async (calls: Promise<unknown>[]) =>
+    (await Promise.allSettled(calls)).map((r) => {
+      if (r.status === 'fulfilled') return 'ok';
+      const e = r.reason as LoginError;
+      return `${e.status} ${e.code}`;
+    });
+  const count = (list: string[], what: string) => list.filter((x) => x === what).length;
+
+  it('counts every wrong code, however many arrive together', async () => {
+    const { sid } = await login.init();
+    await login.handleEnvelope(app.request(sid));
+    const got = await outcomes(Array.from({ length: 12 }, () => login.submitCode(sid, '0000000')));
+    expect(count(got, '400 code-invalid')).toBe(MAX_CODE_ATTEMPTS - 1);
+    expect(count(got, '410 code-invalid')).toBe(1);
+    expect(count(got, '404 sid-expired')).toBe(12 - MAX_CODE_ATTEMPTS);
+    expect(decisions).toEqual([]);
+  });
+
+  it('two phones scan one QR: one gets the challenge, the other is told the request is taken', async () => {
+    const other = new FakeApp(deriveIdentityKeys(generateMnemonic()), server.address);
+    const { sid } = await login.init();
+    const got = await outcomes([login.handleEnvelope(app.request(sid)), login.handleEnvelope(other.request(sid))]);
+    expect(got.sort()).toEqual(['409 in-progress', 'ok']);
+  });
+
+  it('the right code gets through wrong ones racing with it, and the access decision is asked once', async () => {
+    const { sid } = await login.init();
+    const first = await login.handleEnvelope(app.request(sid));
+    const code = app.codeFrom(armoredOf(first), sid);
+    const got = await outcomes([
+      login.handleEnvelope(app.codeEnvelope(sid, code)),
+      login.submitCode(sid, '0000000'),
+      login.submitCode(sid, '0000000'),
+    ]);
+    expect(got[0]).toBe('ok');
+    expect(decisions).toEqual([app.keys.address]);
+    expect(await login.poll(sid)).toEqual({ state: 'authenticated', user: userOf(app.keys.address) });
+  });
+
+  it('the app sends its code twice: one sign-in, one decision is stored', async () => {
+    const { sid } = await login.init();
+    const first = await login.handleEnvelope(app.request(sid));
+    const code = app.codeFrom(armoredOf(first), sid);
+    const got = await outcomes([login.handleEnvelope(app.codeEnvelope(sid, code)), login.handleEnvelope(app.codeEnvelope(sid, code))]);
+    expect(got.sort()).toEqual(['409 in-progress', 'ok']);
+  });
+
+  it('hands the session to one of several polls', async () => {
+    const { sid } = await login.init();
     const first = await login.handleEnvelope(app.request(sid));
     await login.handleEnvelope(app.codeEnvelope(sid, app.codeFrom(armoredOf(first), sid)));
-    expect(await login.poll(sid)).toEqual({ state: 'authenticated', user: userOf(app.keys.address) });
-    expect(inner.size).toBe(0);
+    const polls = await Promise.all(Array.from({ length: 5 }, () => login.poll(sid)));
+    expect(polls.filter((p) => p.state === 'authenticated')).toEqual([{ state: 'authenticated', user: userOf(app.keys.address) }]);
+    expect(polls.filter((p) => p.state === 'expired')).toHaveLength(4);
+  });
+
+  it('the code typed in two tabs signs in once', async () => {
+    const { sid } = await login.init();
+    const first = await login.handleEnvelope(app.request(sid));
+    const code = app.codeFrom(armoredOf(first), sid);
+    const got = await outcomes([login.submitCode(sid, code), login.submitCode(sid, code)]);
+    expect(got.sort()).toEqual(['404 sid-expired', 'ok']);
   });
 });

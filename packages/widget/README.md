@@ -70,7 +70,7 @@ Common to both popups:
 | `logoUrl` | built-in | logo in the center of the QR |
 | `skSiteUrl` | `https://secretkeeper.net` | where the "install Secret Keeper" link points |
 | `headers`, `credentials` | `same-origin` | for fetch calls to the API (CSRF header, cookies for another origin) |
-| `pollMs` | 2000 | `status` polling period |
+| `pollMs` | 2000 | `status` polling period; with a transport that has `subscribe` the status is asked on a signal and by the clock only every 15 s (see "Events instead of polling") |
 | `container` | | render inline into this element instead of a modal dialog (see "Inline") |
 | `hideTitle` | `false` | inline only: no bar at all (the title and the empty close slot), the page has its own heading |
 | `frameless` | `false` | inline only: no card around the views (border, background, radius) - the page is already a panel, a second frame would nest panels |
@@ -83,7 +83,7 @@ Common to both popups:
 | `texts` | | override any strings (`Partial<Texts>`) |
 | `onSuccess(extra)` | required | sign-in succeeded; `extra` is what `onAuthenticated` returned on the server, merged with what `complete` returned |
 | `onDenied(reason, message)` | | the server did not let this address in |
-| `transport` | the module's routes under `apiBase` | own server calls: `init()`, `status(sid)`, `submitCode?(sid, code)`, `cancel?(sid)` (see "Own routes") |
+| `transport` | the module's routes under `apiBase` | own server calls: `init()`, `status(sid)`, `submitCode?(sid, code)`, `cancel?(sid)`, `subscribe?(sid, onSignal)` (see "Own routes"); `mountSkRequest` takes its own: `init(kind, fields?)`, `status(sid)`, `subscribe?` |
 | `complete(sid, extra)` | | finish the sign-in on the server after `authenticated`; the widget waits, does not close and does not call it twice; `onSuccess` only after it resolves; a rejection is shown as an error view (`error.message`, or `texts.completeFailed`) and is not retried |
 | `onCompleteError(error)` | | `complete` rejected (the error is already on the screen) |
 | `onCancelError(error)` | | `transport.cancel` rejected; the error is already on the screen with "Try again" |
@@ -143,7 +143,66 @@ follows the server clock instead of the local `ttlMs`;
 'denied', reason?, message? } | { kind: 'stale' }`. A rejected `init` or
 `submitCode` shows "could not reach the site"; a rejected `status` is
 ignored and the next poll retries. The default transport is exported as
-`httpTransport(apiBase, fetchOpts)` if you only need to wrap it.
+`httpTransport(apiBase, fetchOpts?)` if you only need to wrap it.
+
+The data request popup has a transport of the same kind:
+
+```ts
+const fill = mountSkRequest({
+  lang: 'en',
+  transport: {
+    init: (kind, fields) => post('/pay/sk/start', { kind, fields }),     // -> { sid, kind, fields, payloadUrl, schemeUrl, ttlMs, qrSvg }
+    status: (sid) => get(`/pay/sk/state?sid=${sid}`),                    // -> { state, expiresInMs? } | { state: 'filled', values, sender, filledAt, masked? }
+  },
+  onFilled: ({ values }) => { form.pan.value = values.pan ?? ''; },
+});
+```
+
+`status` returns the module's states (`new`, `challenged`, `filled`,
+`cancelled`, `expired`). When the page session is gone, throw
+`SkUnauthorizedError` from `init` or `status`: the popup closes and
+`onUnauthorized` is called (the default transport does it on HTTP 401). The
+default transport is `httpRequestTransport(apiBase, fetchOpts?)`; `fetchOpts`
+is a function that adds to the options of every call (a CSRF header,
+`credentials`), without it the calls are same-origin.
+
+### Events instead of polling
+
+Polling asks the server every two seconds per open popup. A service that
+already has a push channel to the page (SSE, a websocket, SignalR) can use
+it instead: give the transport a `subscribe`.
+
+```ts
+const events = (sid: string, onSignal: () => void) => {
+  const source = new EventSource(`/api/sk-events?sid=${encodeURIComponent(sid)}`);
+  source.onopen = onSignal;        // connected or reconnected: something may have passed meanwhile
+  source.onmessage = onSignal;     // the server says: the request changed
+  return () => source.close();     // the request is over or the popup closed
+};
+
+mountSkRequest({
+  transport: { ...httpRequestTransport('/api/sk'), subscribe: events },
+  onFilled,
+});
+```
+
+`subscribe(sid, onSignal)` opens the channel for one request and returns a
+function that closes it. On every signal the widget calls `status`, exactly
+as a poll would, so the signal itself carries nothing: not the state and
+never the values. The record still reaches the page only through
+`status`, with the page's session, once. A stranger who listens to the
+channel learns that something happened to a sid and nothing else.
+
+Call `onSignal` when the channel connects or reconnects too: an event may
+have passed while it was down. As a safety net the widget still asks
+`status` every 15 seconds (or every `pollMs`, when that is longer).
+Signals may come in bursts: the widget never has two `status` calls in
+flight, a signal during a call leads to one more call after it.
+
+On the server the signal comes from the `onState` option of the module
+(`OnState` in the .NET package): it is called after every stored change of
+a request, with the sid and the new state. See "Running in a cluster" in
+the repository README for a server with several replicas.
 
 ### Inline
 

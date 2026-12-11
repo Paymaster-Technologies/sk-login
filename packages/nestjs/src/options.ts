@@ -2,11 +2,13 @@ import type {
   AccessDecider,
   ContextItem,
   DataRequestStore,
+  DataStateEvent,
   Describe,
   GeoLookup,
   IdentityKeys,
   Kind,
   Lang,
+  LoginStateEvent,
   Messages,
   PendingStore,
 } from '@paymastech/sk-login-core';
@@ -66,14 +68,30 @@ export interface SkLoginModuleOptions<User = unknown> {
    * those routes answer 404 `not-configured` and `GET target` has no `requestUrl`.
    */
   dataRequest?: DataRequestOptions;
-  /** Request store; process memory by default (a single replica). */
+  /** Request store; process memory by default (a single replica). Several
+   *  replicas need a shared one: `RedisSidStore` of @paymastech/sk-login-redis. */
   store?: PendingStore<User>;
+  /**
+   * A sign-in request moved to a new state (`challenged`, `authenticated`,
+   * `denied`, `cancelled`): the moment to signal the page over your own
+   * channel (SSE, a websocket, a bus between replicas) instead of waiting
+   * for its next poll. The event has the sid and the state, no user and no
+   * session: the page still calls `status` to pick the outcome up. Called
+   * after the change is stored; what it throws is ignored.
+   */
+  onState?: (event: LoginStateEvent) => void | Promise<void>;
   ttlMs?: number;
   describe?: Describe;
   geo?: GeoLookup;
   messages?: Partial<Record<Lang, Partial<Messages>>>;
-  /** Trust X-Forwarded-For (its last entry) when collecting the request context. Defaults to true. */
-  trustProxy?: boolean;
+  /**
+   * How many of your own proxies stand in front of the application, for the
+   * browser IP in the request context: `true` (the default) is one, the IP
+   * is the last X-Forwarded-For entry; `2` for a balancer and an ingress
+   * behind it, the IP is the second entry from the end; `false` ignores the
+   * header and takes the connection address.
+   */
+  trustProxy?: boolean | number;
   /** Return the QR as SVG from `init` (for the widget). Defaults to true. */
   qr?: boolean;
   /** Envelope body limit; real envelopes are hundreds of bytes. */
@@ -95,8 +113,18 @@ export interface DataRequestOptions {
    * yourself. No option or an empty list: the browser context only.
    */
   items?: (http: HttpPair, kind: Kind) => readonly ContextItem[] | undefined | Promise<readonly ContextItem[] | undefined>;
-  /** Request store; process memory by default. */
+  /** Request store; process memory by default. Several replicas need a
+   *  shared one: `RedisSidStore` of @paymastech/sk-login-redis. */
   store?: DataRequestStore;
+  /**
+   * A data request moved to a new state (`challenged`, `filled`,
+   * `cancelled`): the moment to signal the page over your own channel. The
+   * event has the sid, the state and the owner key (to address the signal),
+   * never the values: the page gets them from `request/status` with its
+   * session, so only the owner does. Called after the change is stored;
+   * what it throws is ignored.
+   */
+  onState?: (event: DataStateEvent) => void | Promise<void>;
   ttlMs?: number;
   /**
    * Test mode, for a staging environment: the QR carries `mode=test` and the

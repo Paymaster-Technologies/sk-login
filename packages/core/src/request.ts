@@ -36,7 +36,7 @@
 // a record. The values live only in the store until the first poll that
 // returns them: never log them and never persist them.
 
-import { createHash, randomBytes, randomInt, timingSafeEqual } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 
 import {
   CHALLENGE_V1,
@@ -51,15 +51,14 @@ import {
 import { decryptEnvelope, encryptEnvelope, extractArmor, senderAddressFromArmor } from './crypto/envelope.js';
 import type { IdentityKeys } from './crypto/identity.js';
 import { type Lang, type Messages, mergeMessages } from './i18n.js';
-import { DEFAULT_SID_TTL_MS, LoginError, MAX_CODE_ATTEMPTS } from './login.js';
+import { DEFAULT_SID_TTL_MS, LoginError, codeMatches, generateCode, reportState, wrongCode } from './login.js';
 import { SK_LOGIN_VERSION, type Service, type ServiceOptions, resolveService } from './payload.js';
-import { MemorySidStore, type SidStore } from './store.js';
+import { type Change, MemorySidStore, type SidEntry, type SidStore, changeEntry } from './store.js';
 
 /** Secret Keeper dispatcher page for data requests: universal link. */
 export const SK_REQUEST_URL = 'https://secretkeeper.net/request';
 /** Custom app scheme for the button on the same device. */
 export const SK_REQUEST_SCHEME_URL = 'sk://request';
-const CODE_LENGTH = 6;
 
 /** Vault record types and their request dictionaries (protocol § 4.6): the
  *  keys a service may receive, not every field of the record. The card
@@ -96,8 +95,7 @@ export function requestFields(kind: Kind, asked?: unknown): string[] | undefined
 
 export type DataRequestState = 'new' | 'challenged' | 'filled' | 'cancelled' | 'used';
 
-export interface DataPending {
-  sid: string;
+export interface DataPending extends SidEntry {
   kind: Kind;
   /** The request set: the keys the app may send, in dictionary order. */
   fields: string[];
@@ -136,12 +134,29 @@ export interface SkDataRequestOptions extends ServiceOptions {
    * records do not reach the stand. Off by default.
    */
   testMode?: boolean;
+  /**
+   * A request moved to a new state (`challenged`, `filled`, `cancelled`):
+   * the moment to signal the page over your own channel (a websocket, SSE,
+   * a bus between replicas) instead of waiting for its next poll. The
+   * event carries no values: the page still calls `poll` with its session
+   * to get them, so only the owner does. `owner` is the key given to
+   * `init`, to address the signal. Called after the change is stored; a
+   * rejection is ignored.
+   */
+  onState?: (event: DataStateEvent) => void | Promise<void>;
   /** Context lines for challenge v2; by default IP, browser and OS, plus "Location" with `geo`. */
   describe?: Describe;
   geo?: GeoLookup;
   /** Text overrides (kind mismatch, context labels). */
   messages?: Partial<Record<Lang, Partial<Messages>>>;
   now?: () => number;
+}
+
+export interface DataStateEvent {
+  sid: string;
+  state: DataRequestState;
+  /** The page session that opened the request. */
+  owner: string;
 }
 
 export interface DataRequestInit {
@@ -182,9 +197,11 @@ export class SkDataRequest {
   private readonly identity: IdentityKeys;
   private readonly store: DataRequestStore;
   private readonly describe: Describe;
+  private readonly onState: SkDataRequestOptions['onState'];
   private readonly now: () => number;
 
   constructor(options: SkDataRequestOptions) {
+    this.onState = options.onState;
     this.identity = options.identity;
     this.service = resolveService(options);
     this.target = this.service.id;
@@ -225,8 +242,9 @@ export class SkDataRequest {
     const sid = randomBytes(24).toString('base64url');
     const createdAt = this.now();
     const expiresAt = createdAt + this.ttlMs;
-    await this.save({
+    const entry: DataPending = {
       sid,
+      rev: 0,
       kind,
       fields: set,
       owner,
@@ -236,7 +254,8 @@ export class SkDataRequest {
       ctx,
       ...(items?.length ? { items: [...items] } : {}),
       codeAttempts: 0,
-    });
+    };
+    await this.store.set(entry, this.lifetime(entry));
     // The link names the set only when the site listed keys (an empty list
     // narrows nothing). Commas stay literal, as the protocol writes them
     // (`Service.query`). `mode=test` asks the app to mask the values.
@@ -276,17 +295,17 @@ export class SkDataRequest {
     }
     const sender = senderAddressFromArmor(armored);
     const meta = this.parseMeta(metaRaw);
-    const entry = await this.live(meta.sid);
 
     if (meta.type === 'sk-data-cancel') {
       // As sk-login-cancel: only the request sender, only while challenged.
-      if (entry.state !== 'challenged' || entry.sender !== sender) {
-        throw new LoginError(409, 'in-progress', 'nothing to cancel for this sender');
-      }
-      entry.state = 'cancelled';
-      entry.code = undefined;
-      await this.save(entry);
-      return { kind: 'cancelled' };
+      return this.change(meta.sid, (entry) => {
+        if (entry.state !== 'challenged' || entry.sender !== sender) {
+          throw new LoginError(409, 'in-progress', 'nothing to cancel for this sender');
+        }
+        entry.state = 'cancelled';
+        entry.code = undefined;
+        return { write: 'set', done: () => ({ kind: 'cancelled' }) };
+      });
     }
 
     if (meta.type !== 'sk-data-request' && meta.type !== 'sk-data') {
@@ -295,61 +314,67 @@ export class SkDataRequest {
     const texts = this.messages[lang];
     // The app does not show the kind-mismatch text (it has its own "refresh
     // the QR"), but it goes out in the request language like other refusals.
-    if (meta.kind !== entry.kind) throw new LoginError(400, 'kind-mismatch', texts.kindMismatch);
+    const sameKind = (entry: DataPending) => {
+      if (meta.kind !== entry.kind) throw new LoginError(400, 'kind-mismatch', texts.kindMismatch);
+    };
     // The set the app declares in meta (`fields`) is not checked: the server
     // takes from the values only the keys it issued for the sid and ignores
     // the rest (parseValues). So an app build that predates `fields` and
     // sends the whole former dictionary still works.
 
     if (meta.type === 'sk-data-request') {
-      if (entry.state !== 'new') {
-        throw new LoginError(409, 'in-progress', 'this data request is already in progress');
-      }
-      entry.state = 'challenged';
-      entry.sender = sender;
-      entry.code = generateCode();
-      entry.expiresAt = this.now() + this.ttlMs;
-      const { plaintext, challenge: cv } = challengePlaintext(
-        entry.code,
-        entry.ctx,
-        lang,
-        meta.challenge,
-        this.describe,
-        entry.items,
-      );
-      const challenge = encryptEnvelope({
-        sender: this.identity,
-        recipientAddress: sender,
-        plaintext,
-        meta: requestMeta(this.target, 'sk-data-challenge', entry.sid, entry.kind, { challenge: cv }),
-        sentAtMs: this.now(),
+      return this.change(meta.sid, (entry) => {
+        sameKind(entry);
+        if (entry.state !== 'new') {
+          throw new LoginError(409, 'in-progress', 'this data request is already in progress');
+        }
+        entry.state = 'challenged';
+        entry.sender = sender;
+        entry.code = generateCode();
+        entry.expiresAt = this.now() + this.ttlMs;
+        const { plaintext, challenge: cv } = challengePlaintext(
+          entry.code,
+          entry.ctx,
+          lang,
+          meta.challenge,
+          this.describe,
+          entry.items,
+        );
+        const challenge = encryptEnvelope({
+          sender: this.identity,
+          recipientAddress: sender,
+          plaintext,
+          meta: requestMeta(this.target, 'sk-data-challenge', entry.sid, entry.kind, { challenge: cv }),
+          sentAtMs: this.now(),
+        });
+        return { write: 'set', done: () => ({ kind: 'challenge', armored: challenge }) };
       });
-      await this.save(entry);
-      return { kind: 'challenge', armored: challenge };
     }
 
     // sk-data
-    if (entry.state !== 'challenged' || entry.sender !== sender) {
-      throw new LoginError(409, 'in-progress', 'no challenge is waiting for this sender');
-    }
-    await this.checkCode(entry, meta.code ?? '');
-    // Malformed data does not burn the code: the app may send it again.
-    const values = parseValues(text, entry.fields, texts);
-    entry.code = undefined;
-    entry.state = 'filled';
-    entry.values = values;
-    // The app says so itself: by `mode=test` in the link or for a demo host
-    // it knows. The page learns that the values are not real data.
-    entry.masked = meta.masked || undefined;
-    entry.filledAt = this.now();
-    await this.save(entry);
-    return { kind: 'filled', address: sender };
+    return this.change<DataReply>(meta.sid, (entry) => {
+      sameKind(entry);
+      if (entry.state !== 'challenged' || entry.sender !== sender) {
+        throw new LoginError(409, 'in-progress', 'no challenge is waiting for this sender');
+      }
+      if (!codeMatches(entry.code, meta.code ?? '')) return wrongCode(entry);
+      // Malformed data does not burn the code: the app may send it again.
+      const values = parseValues(text, entry.fields, texts);
+      entry.code = undefined;
+      entry.state = 'filled';
+      entry.values = values;
+      // The app says so itself: by `mode=test` in the link or for a demo host
+      // it knows. The page learns that the values are not real data.
+      entry.masked = meta.masked || undefined;
+      entry.filledAt = this.now();
+      return { write: 'set', done: () => ({ kind: 'filled', address: sender }) };
+    });
   }
 
   /**
    * Poll from the page. The values are returned once to the request owner
-   * and wiped (the request moves to used). To another session the request
-   * looks expired.
+   * and wiped: the request is deleted under its revision, so of two polls
+   * only one gets them. To another session the request looks expired.
    */
   async poll(sid: string, owner: string): Promise<DataRequestPoll> {
     const entry = await this.store.get(sid);
@@ -357,27 +382,28 @@ export class SkDataRequest {
     const open = entry.state === 'new' || entry.state === 'challenged';
     if (open && entry.expiresAt < this.now()) return { state: 'expired' };
     if (entry.state === 'filled') {
+      // Nothing changes a filled request but the poll that takes it.
+      if (!(await this.store.delete(sid, entry.rev))) return { state: 'expired' };
       const { values, sender, filledAt, masked } = entry;
-      await this.store.delete(sid);
       return { state: 'filled', values: values!, sender: sender!, filledAt: filledAt!, ...(masked ? { masked: true as const } : {}) };
     }
     if (entry.state === 'cancelled') return { state: 'cancelled' };
     return { state: entry.state, expiresInMs: entry.expiresAt - this.now() };
   }
 
-  private async checkCode(entry: DataPending, code: string): Promise<void> {
-    const expected = entry.code ?? '';
-    const given = code.trim();
-    const ok = given.length === expected.length && timingSafeEqual(Buffer.from(given), Buffer.from(expected));
-    if (!ok) {
-      entry.codeAttempts += 1;
-      if (entry.codeAttempts >= MAX_CODE_ATTEMPTS) {
-        await this.store.delete(entry.sid);
-        throw new LoginError(410, 'code-invalid', 'too many wrong codes, request a new QR');
-      }
-      await this.save(entry);
-      throw new LoginError(400, 'code-invalid', 'wrong code');
-    }
+  /** One change of a live request, see `changeEntry`; a new state is reported to `onState`. */
+  private change<T>(sid: string, step: (entry: DataPending) => Change<T> | Promise<Change<T>>): Promise<T> {
+    let before: DataRequestState | undefined;
+    return changeEntry(
+      this.store,
+      () => this.live(sid),
+      (entry) => this.lifetime(entry),
+      (entry) => {
+        before = entry.state;
+        return step(entry);
+      },
+      (entry) => (entry.state === before ? undefined : reportState(this.onState, { sid, state: entry.state, owner: entry.owner })),
+    );
   }
 
   private async live(sid: string): Promise<DataPending> {
@@ -389,8 +415,8 @@ export class SkDataRequest {
   }
 
   /** A settled request waits for the page one more TTL; the values go with it. */
-  private save(entry: DataPending): Promise<void> {
-    return this.store.set(entry, Math.max(0, entry.expiresAt + this.ttlMs - this.now()));
+  private lifetime(entry: DataPending): number {
+    return Math.max(0, entry.expiresAt + this.ttlMs - this.now());
   }
 
   private parseMeta(raw: string | undefined): RequestMeta {
@@ -482,8 +508,3 @@ function parseValues(text: string, fields: readonly string[], texts: Messages): 
   return values;
 }
 
-function generateCode(): string {
-  let code = '';
-  for (let i = 0; i < CODE_LENGTH; i++) code += randomInt(0, 10);
-  return code;
-}

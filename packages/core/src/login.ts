@@ -52,7 +52,7 @@ import { decryptEnvelope, encryptEnvelope, extractArmor, senderAddressFromArmor 
 import { type IdentityKeys, keyCheckDigits } from './crypto/identity.js';
 import { type Lang, type Messages, mergeMessages } from './i18n.js';
 import { SK_LOGIN_VERSION, type Service, type ServiceOptions, resolveService } from './payload.js';
-import { MemoryPendingStore, type Pending, type PendingState, type PendingStore } from './store.js';
+import { type Change, MemoryPendingStore, type Pending, type PendingState, type PendingStore, changeEntry } from './store.js';
 
 export { SK_LOGIN_VERSION };
 /** Secret Keeper dispatcher page: universal link, used by the QR and the button. */
@@ -128,6 +128,15 @@ export interface SkLoginOptions<User> extends ServiceOptions {
   store?: PendingStore<User>;
   /** Request lifetime, ms. */
   ttlMs?: number;
+  /**
+   * A request moved to a new state (`challenged`, `authenticated`, `denied`,
+   * `cancelled`): the moment to signal the page over your own channel (a
+   * websocket, SSE, a bus between replicas) instead of waiting for its next
+   * poll. The event carries no user and no session: the page still calls
+   * `poll` to pick the outcome up. Called after the change is stored; a
+   * rejection is ignored.
+   */
+  onState?: (event: LoginStateEvent) => void | Promise<void>;
   /** Context lines for challenge v2; by default IP, browser and OS,
    *  plus "Location" when `geo` is given. */
   describe?: Describe;
@@ -135,6 +144,11 @@ export interface SkLoginOptions<User> extends ServiceOptions {
   /** Text overrides (refusal, context labels). */
   messages?: Partial<Record<Lang, Partial<Messages>>>;
   now?: () => number;
+}
+
+export interface LoginStateEvent {
+  sid: string;
+  state: PendingState;
 }
 
 export interface InitResult {
@@ -190,9 +204,11 @@ export class SkLogin<User = unknown> {
   private readonly access: AccessDecider<User>;
   private readonly store: PendingStore<User>;
   private readonly describe: Describe;
+  private readonly onState: SkLoginOptions<User>['onState'];
   private readonly now: () => number;
 
   constructor(options: SkLoginOptions<User>) {
+    this.onState = options.onState;
     this.identity = options.identity;
     this.service = resolveService(options);
     this.target = this.service.id;
@@ -228,7 +244,8 @@ export class SkLogin<User = unknown> {
     const sid = randomBytes(24).toString('base64url');
     const createdAt = this.now();
     const expiresAt = createdAt + this.ttlMs;
-    await this.save({ sid, createdAt, expiresAt, state: 'new', ctx, codeAttempts: 0 });
+    const entry: Pending<User> = { sid, rev: 0, createdAt, expiresAt, state: 'new', ctx, codeAttempts: 0 };
+    await this.store.set(entry, this.lifetime(entry));
     const query = this.service.query(sid, this.identity.address);
     return {
       sid,
@@ -262,39 +279,45 @@ export class SkLogin<User = unknown> {
     // authenticated: the slot KEK includes ECDH with the sender's static key.
     const sender = senderAddressFromArmor(armored);
     const meta = this.parseMeta(metaRaw);
-    const entry = await this.live(meta.sid);
 
     if (meta.type === 'sk-login') {
-      if (entry.state !== 'new') {
-        throw new LoginError(409, 'in-progress', 'this sign-in request is already in progress');
-      }
-      entry.state = 'challenged';
-      entry.sender = sender;
-      entry.code = generateCode();
-      entry.expiresAt = this.now() + this.ttlMs;
-      const { plaintext, challenge: cv } = challengePlaintext(entry.code, entry.ctx, lang, meta.challenge, this.describe);
-      const challenge = encryptEnvelope({
-        sender: this.identity,
-        recipientAddress: sender,
-        plaintext,
-        meta: loginMeta(this.target, 'sk-login-challenge', entry.sid, cv),
-        sentAtMs: this.now(),
+      return this.change(meta.sid, (entry) => {
+        if (entry.state !== 'new') {
+          throw new LoginError(409, 'in-progress', 'this sign-in request is already in progress');
+        }
+        entry.state = 'challenged';
+        entry.sender = sender;
+        entry.code = generateCode();
+        entry.expiresAt = this.now() + this.ttlMs;
+        const { plaintext, challenge: cv } = challengePlaintext(entry.code, entry.ctx, lang, meta.challenge, this.describe);
+        const armoredChallenge = encryptEnvelope({
+          sender: this.identity,
+          recipientAddress: sender,
+          plaintext,
+          meta: loginMeta(this.target, 'sk-login-challenge', entry.sid, cv),
+          sentAtMs: this.now(),
+        });
+        return { write: 'set', done: () => ({ kind: 'challenge', armored: armoredChallenge }) };
       });
-      await this.save(entry);
-      return { kind: 'challenge', armored: challenge };
     }
 
     if (meta.type === 'sk-login-code') {
-      if (entry.state !== 'challenged' || entry.sender !== sender) {
-        throw new LoginError(409, 'in-progress', 'no challenge is waiting for this sender');
-      }
-      await this.checkCode(entry, text);
       // The code matched: the address is proven, decide admission right
-      // here so the refusal reaches the app and not only the browser.
-      entry.state = 'authenticated';
-      entry.user = await this.admit(entry, sender, lang);
-      await this.save(entry);
-      return { kind: 'code-accepted', address: sender };
+      // here so the refusal reaches the app and not only the browser. The
+      // decision is asked once, however many times the write is retried.
+      let decision: AccessDecision<User> | undefined;
+      return this.change<EnvelopeReply>(meta.sid, async (entry) => {
+        if (entry.state !== 'challenged' || entry.sender !== sender) {
+          throw new LoginError(409, 'in-progress', 'no challenge is waiting for this sender');
+        }
+        if (!codeMatches(entry.code, text)) return wrongCode(entry);
+        decision ??= await this.access(sender, { sid: entry.sid, ctx: entry.ctx });
+        entry.code = undefined;
+        if (decision.kind === 'denied') return this.refuse(entry, decision, lang);
+        entry.state = 'authenticated';
+        entry.user = decision.user;
+        return { write: 'set', done: () => ({ kind: 'code-accepted', address: sender }) };
+      });
     }
 
     if (meta.type === 'sk-login-cancel') {
@@ -302,13 +325,14 @@ export class SkLogin<User = unknown> {
       // for the code: a stranger who saw the QR cannot kill somebody else's
       // request, in new there is no request yet, in authenticated/used the
       // sign-in has already happened.
-      if (entry.state !== 'challenged' || entry.sender !== sender) {
-        throw new LoginError(409, 'in-progress', 'nothing to cancel for this sender');
-      }
-      entry.state = 'cancelled';
-      entry.code = undefined;
-      await this.save(entry);
-      return { kind: 'cancelled' };
+      return this.change(meta.sid, (entry) => {
+        if (entry.state !== 'challenged' || entry.sender !== sender) {
+          throw new LoginError(409, 'in-progress', 'nothing to cancel for this sender');
+        }
+        entry.state = 'cancelled';
+        entry.code = undefined;
+        return { write: 'set', done: () => ({ kind: 'cancelled' }) };
+      });
     }
 
     throw new LoginError(400, 'bad-meta', `unexpected envelope type: ${meta.type}`);
@@ -322,22 +346,27 @@ export class SkLogin<User = unknown> {
    * denied state.
    */
   async submitCode(sid: string, code: string, lang: Lang = 'en'): Promise<User> {
-    const entry = await this.live(sid);
-    if (entry.state !== 'challenged' || !entry.sender) {
-      throw new LoginError(409, 'in-progress', 'no challenge is waiting for this request');
-    }
-    await this.checkCode(entry, code);
-    entry.state = 'used';
-    const user = await this.admit(entry, entry.sender, lang);
-    await this.store.delete(sid);
-    return user;
+    let decision: AccessDecision<User> | undefined;
+    return this.change<User>(sid, async (entry) => {
+      const sender = entry.sender;
+      if (entry.state !== 'challenged' || !sender) {
+        throw new LoginError(409, 'in-progress', 'no challenge is waiting for this request');
+      }
+      if (!codeMatches(entry.code, code)) return wrongCode(entry);
+      decision ??= await this.access(sender, { sid: entry.sid, ctx: entry.ctx });
+      entry.code = undefined;
+      if (decision.kind === 'denied') return this.refuse(entry, decision, lang);
+      const { user } = decision;
+      entry.state = 'used';
+      return { write: 'delete', done: () => user };
+    });
   }
 
   /**
    * Poll from the browser. `authenticated` is returned once (with the user
-   * for the session): the request is moved to `used` right away so that a
-   * second request with the same sid does not get a session. `denied` comes
-   * with the reason, for the refusal text.
+   * for the session): the request is deleted under its revision, so of two
+   * polls with the same sid only one gets a session. `denied` comes with
+   * the reason, for the refusal text.
    */
   async poll(sid: string): Promise<PollResult<User>> {
     const entry = await this.store.get(sid);
@@ -345,7 +374,8 @@ export class SkLogin<User = unknown> {
     const open = entry.state === 'new' || entry.state === 'challenged';
     if (open && entry.expiresAt < this.now()) return { state: 'expired' };
     if (entry.state === 'authenticated') {
-      await this.store.delete(sid);
+      // Nothing changes an admitted request but the poll that takes it.
+      if (!(await this.store.delete(sid, entry.rev))) return { state: 'expired' };
       return { state: 'authenticated', user: entry.user };
     }
     if (entry.state === 'denied') return { state: 'denied', reason: entry.denied };
@@ -353,32 +383,33 @@ export class SkLogin<User = unknown> {
     return { state: entry.state };
   }
 
-  /** Code check: a miss is 400, attempts exhausted is 410 and the request is deleted. */
-  private async checkCode(entry: Pending<User>, code: string): Promise<void> {
-    const expected = entry.code ?? '';
-    const given = code.trim();
-    const ok = given.length === expected.length && timingSafeEqual(Buffer.from(given), Buffer.from(expected));
-    if (!ok) {
-      entry.codeAttempts += 1;
-      if (entry.codeAttempts >= MAX_CODE_ATTEMPTS) {
-        await this.store.delete(entry.sid);
-        throw new LoginError(410, 'code-invalid', 'too many wrong codes, request a new QR');
-      }
-      await this.save(entry);
-      throw new LoginError(400, 'code-invalid', 'wrong code');
-    }
-    entry.code = undefined;
-  }
-
-  /** Admission of a proven address: the user, or 403 with a text in `lang`. */
-  private async admit(entry: Pending<User>, address: string, lang: Lang): Promise<User> {
-    const decision = await this.access(address, { sid: entry.sid, ctx: entry.ctx });
-    if (decision.kind === 'granted') return decision.user;
+  /** The service refused a proven address: the request stays as denied for
+   *  the browser, the caller gets 403 with a text in `lang`. */
+  private refuse(entry: Pending<User>, decision: Extract<AccessDecision<User>, { kind: 'denied' }>, lang: Lang): Change<never> {
     entry.state = 'denied';
     entry.denied = decision.reason;
-    await this.save(entry);
     const message = decision.message?.[lang] ?? decision.message?.en ?? this.messages[lang].accessDenied;
-    throw new LoginError(403, 'access-denied', message, decision.reason);
+    return {
+      write: 'set',
+      done: () => {
+        throw new LoginError(403, 'access-denied', message, decision.reason);
+      },
+    };
+  }
+
+  /** One change of a live request, see `changeEntry`; a new state is reported to `onState`. */
+  private change<T>(sid: string, step: (entry: Pending<User>) => Change<T> | Promise<Change<T>>): Promise<T> {
+    let before: PendingState | undefined;
+    return changeEntry(
+      this.store,
+      () => this.live(sid),
+      (entry) => this.lifetime(entry),
+      (entry) => {
+        before = entry.state;
+        return step(entry);
+      },
+      (entry) => (entry.state === before ? undefined : reportState(this.onState, { sid, state: entry.state })),
+    );
   }
 
   /** Live request by sid; a stale or unknown one is a 4xx "code expired". */
@@ -393,8 +424,8 @@ export class SkLogin<User = unknown> {
   }
 
   /** The record lives one TTL past its deadline: the browser still has to pick up a settled request. */
-  private save(entry: Pending<User>): Promise<void> {
-    return this.store.set(entry, Math.max(0, entry.expiresAt + this.ttlMs - this.now()));
+  private lifetime(entry: Pending<User>): number {
+    return Math.max(0, entry.expiresAt + this.ttlMs - this.now());
   }
 
   private parseMeta(raw: string | undefined): LoginMeta {
@@ -434,8 +465,42 @@ export function loginMeta(target: string, type: string, sid: string, challenge: 
   return JSON.stringify({ type, data });
 }
 
-function generateCode(): string {
+export function generateCode(): string {
   let code = '';
   for (let i = 0; i < CODE_LENGTH; i++) code += randomInt(0, 10);
   return code;
+}
+
+/** The code from the app (or typed in the browser) against the issued one, in constant time. */
+export function codeMatches(expected: string | undefined, given: string): boolean {
+  const want = Buffer.from(expected ?? '');
+  const got = Buffer.from(given.trim());
+  return got.length === want.length && timingSafeEqual(got, want);
+}
+
+/** A wrong code: one more attempt on the record (400), or the request is
+ *  dropped when the attempts ran out (410). Written under the revision, so
+ *  parallel misses are all counted. */
+export function wrongCode(entry: { codeAttempts: number }): Change<never> {
+  entry.codeAttempts += 1;
+  const last = entry.codeAttempts >= MAX_CODE_ATTEMPTS;
+  return {
+    write: last ? 'delete' : 'set',
+    done: () => {
+      throw last
+        ? new LoginError(410, 'code-invalid', 'too many wrong codes, request a new QR')
+        : new LoginError(400, 'code-invalid', 'wrong code');
+    },
+  };
+}
+
+/** Tell the service that a request changed its state. A failing hook must
+ *  not fail the app's request: the page still learns the state by polling. */
+export async function reportState<Event>(hook: ((event: Event) => void | Promise<void>) | undefined, event: Event): Promise<void> {
+  if (!hook) return;
+  try {
+    await hook(event);
+  } catch {
+    // The hook's own trouble (a bus that is down): log it inside the hook.
+  }
 }

@@ -51,22 +51,24 @@ export type HeaderGetter = (name: string) => string | string[] | null | undefine
 
 /**
  * Context from the incoming init request. `remoteAddress` is the connection
- * address, needed only without a proxy (dev). `trustForwarded`: our proxy
- * appends the client address to the end of X-Forwarded-For; everything
- * before it was sent by the client itself and deserves no trust; without a
- * proxy the header is ignored.
+ * address, needed only without a proxy (dev). `trustForwarded`: how many of
+ * your own proxies stand in front of the process (`true` is one, `false`
+ * none: the header is ignored). Each proxy appends the address it got the
+ * request from to the end of X-Forwarded-For, so behind two of them (a
+ * balancer, then an ingress) the browser is the second entry from the end;
+ * everything before it was sent by the client itself and deserves no trust.
  */
 export function contextFromHeaders(
   header: HeaderGetter,
   remoteAddress?: string,
-  trustForwarded = true,
+  trustForwarded: boolean | number = true,
 ): RequestContext {
   const one = (name: string) => {
     const v = header(name);
     return Array.isArray(v) ? v.join(', ') : (v ?? null);
   };
   const ctx: RequestContext = {
-    ip: clientIp(trustForwarded ? one('x-forwarded-for') : null, remoteAddress),
+    ip: clientIp(trustForwarded ? one('x-forwarded-for') : null, remoteAddress, Number(trustForwarded)),
     ua: one('user-agent') ?? '',
   };
   const platform = one('sec-ch-ua-platform');
@@ -74,14 +76,19 @@ export function contextFromHeaders(
   return ctx;
 }
 
-/** Last X-Forwarded-For entry (appended by our proxy), otherwise the connection address. */
-export function clientIp(forwardedFor: string | null, remoteAddress?: string): string {
+/**
+ * The X-Forwarded-For entry appended by the outermost of our `proxies` (the
+ * last entry for one proxy, the second from the end for two), otherwise the
+ * connection address. A chain shorter than `proxies` holds only what our
+ * proxies wrote: its first entry is the farthest address known.
+ */
+export function clientIp(forwardedFor: string | null, remoteAddress?: string, proxies = 1): string {
   const chain = (forwardedFor ?? '')
     .split(',')
     .map((s) => s.trim())
     .filter(Boolean);
-  const last = chain.at(-1);
-  return last ?? stripIpv6Prefix(remoteAddress ?? '');
+  const entry = chain[Math.max(0, chain.length - proxies)];
+  return entry ?? stripIpv6Prefix(remoteAddress ?? '');
 }
 
 /** Node reports IPv4 connections as ::ffff:1.2.3.4. */

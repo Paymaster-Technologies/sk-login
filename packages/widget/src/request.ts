@@ -7,14 +7,20 @@
 //   const fill = mountSkRequest({ apiBase: '/api/sk', onFilled: ({ values }) => form.fill(values) });
 //   button.addEventListener('click', () => fill.open('card-details'));
 //   // only some fields of the kind: fill.open('personal-data', { fields: ['name', 'email'] })
+//
+// Beyond the module's routes: `transport` replaces the built-in fetch calls
+// (a service with its own routes and response formats), and its `subscribe`
+// replaces polling with a push channel (SSE, a websocket).
 
 import {
   type Lang,
   type QrInit,
   type SheetOptions,
   type SheetTexts,
+  type Subscribe,
   createSheet,
   esc,
+  plainFetchOpts,
   sheetTexts,
   waitingHtml,
 } from './sheet.js';
@@ -75,8 +81,64 @@ export interface SkFilled {
   masked?: boolean;
 }
 
+/** The module's `GET request/status` response. */
+export type RequestStatusResponse =
+  | { state: 'new' | 'challenged'; expiresInMs?: number }
+  | { state: 'cancelled' | 'expired' }
+  | { state: 'filled'; values: Record<string, string>; sender: string; filledAt: number; masked?: boolean };
+
+/** A transport throws it when the page session is gone (the module answers
+ *  401): the popup closes and `onUnauthorized` is called. */
+export class SkUnauthorizedError extends Error {
+  constructor() {
+    super('unauthorized');
+    this.name = 'SkUnauthorizedError';
+  }
+}
+
+/**
+ * How the widget talks to the server. The default one calls the module's
+ * routes under `apiBase`; a service with its own routes and response
+ * formats supplies its own. A rejected promise from `init` is shown as
+ * "could not reach the site"; from `status` it is ignored and the next
+ * poll retries. `SkUnauthorizedError` from either ends the request.
+ */
+export interface SkRequestTransport {
+  /** A new data request for a record kind, for the whole kind or for some of its fields. */
+  init(kind: string, fields?: readonly string[]): Promise<RequestInitResponse>;
+  /** The state of the request; `filled` carries the values, once, to the session that opened it. */
+  status(sid: string): Promise<RequestStatusResponse>;
+  /** A push channel (SSE, a websocket) instead of polling: `status` is then
+   *  asked on its signals. The values never travel over it. See `Subscribe`. */
+  subscribe?: Subscribe;
+}
+
+/** The module's routes under `apiBase` (`request/init`, `request/status`); the widget's default transport.
+ *  `fetchOpts` adds to every call (a CSRF header, `credentials`); same-origin without it. */
+export function httpRequestTransport(apiBase: string, fetchOpts: (init?: RequestInit) => RequestInit = plainFetchOpts): SkRequestTransport {
+  const api = apiBase.replace(/\/$/, '');
+  return {
+    async init(kind, fields) {
+      const r = await fetch(
+        `${api}/request/init`,
+        fetchOpts({ method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ kind, fields }) }),
+      );
+      if (r.status === 401) throw new SkUnauthorizedError();
+      if (!r.ok) throw new Error(String(r.status));
+      return (await r.json()) as RequestInitResponse;
+    },
+    async status(sid) {
+      const r = await fetch(`${api}/request/status?sid=${encodeURIComponent(sid)}`, fetchOpts());
+      if (r.status === 401) throw new SkUnauthorizedError();
+      return (await r.json()) as RequestStatusResponse;
+    },
+  };
+}
+
 export interface SkRequestWidgetOptions extends SheetOptions {
   texts?: Partial<RequestTexts>;
+  /** Own server calls instead of the module's routes under `apiBase`. */
+  transport?: SkRequestTransport;
   /** The record arrived; the popup is already closed. */
   onFilled: (filled: SkFilled) => void;
   /** The page session is gone (`request/init` or `request/status` answered 401). Defaults to a reload. */
@@ -92,11 +154,6 @@ export interface SkRequestWidget {
   /** The dialog, or the inline root when `container` is set. */
   readonly element: HTMLElement;
 }
-
-type Poll =
-  | { state: 'new' | 'challenged'; expiresInMs?: number }
-  | { state: 'cancelled' | 'expired' }
-  | { state: 'filled'; values: Record<string, string>; sender: string; filledAt: number; masked?: boolean };
 
 /** The intro is shown until the first scan from this browser: a scan proves
  *  the person has the app, however the request ends. */
@@ -129,18 +186,12 @@ export function mountSkRequest(options: SkRequestWidgetOptions): SkRequestWidget
     challenged: (logo) => waitingHtml(logo, t.waiting),
   });
   const intro = sheet.el('intro');
+  const transport = options.transport ?? httpRequestTransport(sheet.api, sheet.fetchOpts);
 
   let kind = '';
   let fields: readonly string[] | undefined;
   let sid = '';
-  let pollTimer: number | undefined;
   let generation = 0;
-
-  const stopPoll = () => {
-    if (pollTimer) window.clearInterval(pollTimer);
-    pollTimer = undefined;
-  };
-  sheet.onStop(stopPoll);
 
   const unauthorized = () => {
     sheet.stop();
@@ -165,12 +216,11 @@ export function mountSkRequest(options: SkRequestWidgetOptions): SkRequestWidget
   };
 
   const tick = async () => {
-    if (!sheet.alive()) return sheet.expire();
+    const mine = generation;
     try {
-      const r = await fetch(`${sheet.api}/request/status?sid=${encodeURIComponent(sid)}`, sheet.fetchOpts());
-      if (r.status === 401) return unauthorized();
-      const poll = (await r.json()) as Poll;
-      if (!pollTimer) return;
+      const poll = await transport.status(sid);
+      // While we waited the request may have ended (close, a new request): the answer is about the past.
+      if (!sheet.watching() || mine !== generation) return;
       if (poll.state === 'filled') return fill(poll.values, poll.sender, poll.filledAt, poll.masked);
       if (poll.state === 'expired') return sheet.expire();
       if (poll.state === 'cancelled') return cancelled();
@@ -181,35 +231,28 @@ export function mountSkRequest(options: SkRequestWidgetOptions): SkRequestWidget
         sheet.show('challenged');
       }
       if ('expiresInMs' in poll && typeof poll.expiresInMs === 'number') sheet.sync(poll.expiresInMs);
-    } catch {
+    } catch (e) {
+      if (e instanceof SkUnauthorizedError && sheet.watching() && mine === generation) return unauthorized();
       // The network blinked: the next tick will retry.
     }
   };
 
-  // A new request for the current kind and fields: sid and QR from the server, polling every pollMs.
+  // A new request for the current kind and fields: sid and QR from the server, then the status is followed.
   const start = async () => {
     sheet.stop();
     const mine = ++generation;
     intro.classList.toggle('skl-hidden', introDone());
     sheet.loading();
     try {
-      const r = await fetch(
-        `${sheet.api}/request/init`,
-        sheet.fetchOpts({
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ kind, fields }),
-        }),
-      );
-      if (r.status === 401) return unauthorized();
-      if (!r.ok) throw new Error(String(r.status));
-      const init = (await r.json()) as RequestInitResponse;
+      const init = await transport.init(kind, fields);
       if (mine !== generation || !sheet.isOpen()) return;
       sid = init.sid;
       sheet.showQr(init);
-      pollTimer = window.setInterval(tick, sheet.pollMs);
-    } catch {
-      if (mine === generation && sheet.isOpen()) sheet.expire('offline');
+      sheet.watch(sid, tick, transport.subscribe);
+    } catch (e) {
+      if (mine !== generation || !sheet.isOpen()) return;
+      if (e instanceof SkUnauthorizedError) return unauthorized();
+      sheet.expire('offline');
     }
   };
   sheet.onRefresh(start);

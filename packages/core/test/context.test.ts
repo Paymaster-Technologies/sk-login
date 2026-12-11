@@ -28,6 +28,20 @@ describe('client IP behind the proxy', () => {
     expect(clientIp('  9.9.9.9 ', '127.0.0.1')).toBe('9.9.9.9');
   });
 
+  it('behind several proxies takes the entry the outermost of them appended', () => {
+    // The browser sent "6.6.6.6" itself; the balancer appended the browser, the ingress appended the balancer.
+    const chain = '6.6.6.6, 2.2.2.2, 10.0.0.1';
+    expect(clientIp(chain, '10.0.0.2', 2)).toBe('2.2.2.2');
+    expect(clientIp(chain, '10.0.0.2', 1)).toBe('10.0.0.1');
+    // A chain shorter than the number of proxies: nothing in it came from the client.
+    expect(clientIp('2.2.2.2', '10.0.0.2', 2)).toBe('2.2.2.2');
+    expect(clientIp(null, '10.0.0.2', 2)).toBe('10.0.0.2');
+    const headers = { 'x-forwarded-for': chain };
+    expect(contextFromHeaders((n) => headers[n as 'x-forwarded-for'], '10.0.0.2', 2).ip).toBe('2.2.2.2');
+    expect(contextFromHeaders((n) => headers[n as 'x-forwarded-for'], '10.0.0.2', true).ip).toBe('10.0.0.1');
+    expect(contextFromHeaders((n) => headers[n as 'x-forwarded-for'], '10.0.0.2', 0).ip).toBe('10.0.0.2');
+  });
+
   it('falls back to the connection address without a proxy, stripping ::ffff:', () => {
     expect(clientIp(null, '::ffff:10.0.0.5')).toBe('10.0.0.5');
     expect(clientIp('', undefined)).toBe('');

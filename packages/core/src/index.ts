@@ -17,6 +17,7 @@ export {
   type AccessRequest,
   type EnvelopeReply,
   type InitResult,
+  type LoginStateEvent,
   type PollResult,
   type RefusalCode,
   type SkLoginOptions,
@@ -37,6 +38,7 @@ export {
   type DataRequestInit,
   type DataRequestPoll,
   type DataRequestState,
+  type DataStateEvent,
   type DataRequestStore,
   type Kind,
   type RequestMetaExtra,
@@ -54,11 +56,15 @@ export {
 export {
   MemoryPendingStore,
   MemorySidStore,
+  changeEntry,
+  type Change,
   type Pending,
   type PendingState,
   type PendingStore,
+  type SidEntry,
   type SidStore,
 } from './store.js';
+export { EntrySeal } from './seal.js';
 export {
   CHALLENGE_V1,
   CHALLENGE_V2,

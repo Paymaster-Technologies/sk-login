@@ -6,6 +6,10 @@ and, once signed in, a card form with "Fill from Secret Keeper" (a data
 request, protocol § 4.6). The CVV field stays empty: the page never
 receives it, the payer types it.
 
+The page does not poll: `onState` of the module feeds a Server-Sent Events
+stream (`GET /api/sk-events?sid=…`) and the widget asks `status` on its
+signals (`subscribe` of the transport, see `src/index.html`).
+
 ```bash
 npm i && npm run build          # from the repository root
 npm run demo                    # http://localhost:3000, random mnemonic
@@ -25,4 +29,16 @@ curl -X POST 'http://localhost:3000/demo/phone-data?sid=…&kind=card-details'  
 curl -X POST 'http://localhost:3000/demo/phone-data?sid=…&kind=card-details&cancel=1'  # declines in the app
 # a narrowed request (the link carries `fields=`): pass the same set
 curl -X POST 'http://localhost:3000/demo/phone-data?sid=…&kind=personal-data&fields=name,email'
+```
+
+Several replicas on one Redis (the requests in `RedisSidStore`, the demo
+sessions and the signals of the event stream through the same Redis, see
+`src/cluster.ts`). The page may talk to one process and the app to another:
+
+```bash
+export REDIS_URL=redis://127.0.0.1:6379 SK_SERVER_MNEMONIC="…" DEMO_FAKE_PHONE=1
+PORT=3000 npm run demo &
+PORT=3001 npm run demo &
+# open http://localhost:3000, take the sid from the link, and let the "phone" post to the other replica
+curl -X POST 'http://localhost:3001/demo/phone?sid=…'
 ```

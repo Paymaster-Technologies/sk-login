@@ -42,8 +42,17 @@
     logout.hidden = !user;
     document.getElementById('form').hidden = !user;
   });
+  // Events instead of polling: the server pushes "the request changed", the widget then asks `status`.
+  const events = (sid, onSignal) => {
+    const source = new EventSource('/api/sk-events?sid=' + encodeURIComponent(sid));
+    source.onopen = onSignal;       // connected or reconnected: something may have passed meanwhile
+    source.onmessage = onSignal;
+    return () => source.close();
+  };
+  const fetchOpts = (init) => ({ cache: 'no-store', credentials: 'same-origin', ...init });
+
   const login = SkLoginWidget.mountSkLogin({
-    apiBase: '/api/sk',
+    transport: { ...SkLoginWidget.httpTransport('/api/sk', fetchOpts), subscribe: events },
     lang: 'en',
     onSuccess: (extra) => {
       result.textContent = 'Signed in: ' + JSON.stringify(extra);
@@ -55,7 +64,7 @@
   document.getElementById('login').addEventListener('click', () => login.open());
 
   const fill = SkLoginWidget.mountSkRequest({
-    apiBase: '/api/sk',
+    transport: { ...SkLoginWidget.httpRequestTransport('/api/sk', fetchOpts), subscribe: events },
     lang: 'en',
     onFilled: ({ values, sender }) => {
       for (const key of ['holder', 'pan', 'exp']) document.getElementById(key).value = values[key] ?? '';

@@ -1,7 +1,7 @@
 {
   "name": "sk-login",
   "private": true,
-  "version": "0.8.2",
+  "version": "0.9.0",
   "description": "Sign in with Secret Keeper: protocol core, NestJS module and browser widget",
   "license": "MIT",
   "type": "module",
@@ -10,9 +10,9 @@
     "examples/*"
   ],
   "scripts": {
-    "build": "npm run build -w packages/core -w packages/nestjs -w packages/widget",
+    "build": "npm run build -w packages/core -w packages/redis -w packages/nestjs -w packages/widget",
     "test": "vitest run",
-    "check": "tsc -p packages/core/tsconfig.json --noEmit && tsc -p packages/nestjs/tsconfig.json --noEmit && tsc -p packages/widget/tsconfig.json --noEmit && vitest run",
+    "check": "tsc -p packages/core/tsconfig.json --noEmit && tsc -p packages/redis/tsconfig.json --noEmit && tsc -p packages/nestjs/tsconfig.json --noEmit && tsc -p packages/widget/tsconfig.json --noEmit && vitest run",
     "demo": "npm run start -w examples/nestjs-demo",
     "sync-sk-crypto": "scripts/sync_sk_crypto.sh"
   },

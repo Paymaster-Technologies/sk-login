@@ -504,6 +504,72 @@ describe('frameless', () => {
   });
 });
 
+describe('subscribe', () => {
+  it('asks the status on a signal instead of polling and closes the channel with the request', async () => {
+    let signal: () => void = () => {};
+    const closed = vi.fn();
+    const transport = fakeTransport([{ state: 'challenged' }, { state: 'authenticated', token: 't' }], {
+      subscribe: vi.fn((_sid: string, onSignal: () => void) => {
+        signal = onSignal;
+        return closed;
+      }),
+    });
+    const onSuccess = vi.fn();
+    mountSkLogin({ container, transport, pollMs: 1000, onSuccess });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(transport.subscribe).toHaveBeenCalledExactlyOnceWith('sid-1', expect.any(Function));
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(transport.status).not.toHaveBeenCalled();
+
+    signal();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(view(container)).toBe('challenged');
+    signal();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(onSuccess).toHaveBeenCalledExactlyOnceWith({ token: 't' });
+    expect(closed).toHaveBeenCalledTimes(1);
+    signal();
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(transport.status).toHaveBeenCalledTimes(2);
+  });
+
+  it('signals in a row do not race for the session the server issues once', async () => {
+    // The first status call to reach the server after the admission gets the session, a later one gets
+    // "expired"; two calls in flight could bring the answers back in the wrong order.
+    let signal: () => void = () => {};
+    let state: 'challenged' | 'authenticated' | 'gone' = 'challenged';
+    const answers: (() => void)[] = [];
+    const transport = fakeTransport([], {
+      subscribe: (_sid: string, onSignal: () => void) => {
+        signal = onSignal;
+      },
+    });
+    transport.status.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          const answer = state === 'challenged' ? { state } : state === 'authenticated' ? { state, token: 't' } : { state: 'expired' };
+          if (state === 'authenticated') state = 'gone';
+          answers.push(() => resolve(answer));
+        }),
+    );
+    const onSuccess = vi.fn();
+    mountSkLogin({ container, transport, onSuccess });
+    await vi.advanceTimersByTimeAsync(0);
+
+    signal();
+    state = 'authenticated';
+    signal();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(transport.status).toHaveBeenCalledTimes(1);
+    answers.pop()!();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(transport.status).toHaveBeenCalledTimes(2);
+    answers.pop()!();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(onSuccess).toHaveBeenCalledExactlyOnceWith({ token: 't' });
+  });
+});
+
 describe('httpTransport', () => {
   const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 
@@ -532,6 +598,15 @@ describe('httpTransport', () => {
     fetchMock.mockResolvedValueOnce(json(410, { error: 'code-invalid' }));
     expect(await t.submitCode!('s', '4')).toEqual({ kind: 'stale' });
     expect(t.cancel).toBeUndefined();
+    vi.unstubAllGlobals();
+  });
+
+  it('works without fetch options: same-origin calls, as the widget makes by default', async () => {
+    const fetchMock = vi.fn<typeof fetch>();
+    vi.stubGlobal('fetch', fetchMock);
+    fetchMock.mockResolvedValueOnce(json(200, INIT));
+    expect(await httpTransport('/api/sk').init()).toEqual(INIT);
+    expect(fetchMock.mock.calls[0]![1]).toEqual({ method: 'POST', cache: 'no-store', credentials: 'same-origin' });
     vi.unstubAllGlobals();
   });
 });

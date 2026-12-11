@@ -1,0 +1,32 @@
+{
+  "name": "@paymastech/sk-login-redis",
+  "version": "0.9.0",
+  "description": "Sign in with Secret Keeper on several replicas: a Redis store for sign-in and data requests (ioredis), atomic by revision, entries encrypted with a key derived from the server seed phrase",
+  "license": "MIT",
+  "repository": { "type": "git", "url": "https://github.com/Paymaster-Technologies/sk-login.git", "directory": "packages/redis" },
+  "type": "module",
+  "main": "./dist/index.cjs",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "require": "./dist/index.cjs"
+    }
+  },
+  "files": ["dist", "README.md"],
+  "scripts": {
+    "build": "tsup src/index.ts --format esm,cjs --dts --clean --sourcemap"
+  },
+  "dependencies": {
+    "@paymastech/sk-login-core": "0.9.0"
+  },
+  "peerDependencies": {
+    "ioredis": ">=5"
+  },
+  "devDependencies": {
+    "ioredis": "^5.4.1"
+  },
+  "engines": { "node": ">=20" }
+}

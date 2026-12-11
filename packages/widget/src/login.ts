@@ -21,9 +21,11 @@ import {
   type QrInit,
   type SheetOptions,
   type SheetTexts,
+  type Subscribe,
   createSheet,
   esc,
   infoViewHtml,
+  plainFetchOpts,
   sheetTexts,
   waitingHtml,
 } from './sheet.js';
@@ -133,6 +135,9 @@ export interface SkLoginTransport {
   /** The person closed the widget before the sign-in finished: tell the server.
    *  The sheet waits for it; a rejection keeps the sheet open with the error and "Try again". */
   cancel?(sid: string): Promise<void>;
+  /** A push channel (SSE, a websocket) instead of polling: `status` is then
+   *  asked on its signals. See `Subscribe`. */
+  subscribe?: Subscribe;
 }
 
 export interface RecoveryLink {
@@ -186,8 +191,9 @@ export interface SkLoginWidget {
   readonly element: HTMLElement;
 }
 
-/** The module's routes under `apiBase` (`init`, `status`, `code`); the widget's default transport. */
-export function httpTransport(apiBase: string, fetchOpts: (init?: RequestInit) => RequestInit): SkLoginTransport {
+/** The module's routes under `apiBase` (`init`, `status`, `code`); the widget's default transport.
+ *  `fetchOpts` adds to every call (a CSRF header, `credentials`); same-origin without it. */
+export function httpTransport(apiBase: string, fetchOpts: (init?: RequestInit) => RequestInit = plainFetchOpts): SkLoginTransport {
   const api = apiBase.replace(/\/$/, '');
   return {
     async init() {
@@ -281,23 +287,16 @@ export function mountSkLogin(options: SkLoginWidgetOptions): SkLoginWidget {
   sheet.el('code-label').setAttribute('for', codeInput.id);
 
   let sid = '';
-  let pollTimer: number | undefined;
   /** Bumped by every new request, by a cancel and by `destroy`: an async
    *  continuation that sees another generation belongs to the past and stops. */
   let generation = 0;
   /** The request reached `authenticated`: no cancel, no second completion. */
   let finishing = false;
 
-  const stopPoll = () => {
-    if (pollTimer) window.clearInterval(pollTimer);
-    pollTimer = undefined;
-  };
-  sheet.onStop(stopPoll);
-
   const finish = async (extra: Record<string, unknown>) => {
     if (finishing) return;
     finishing = true;
-    stopPoll();
+    sheet.unwatch();
     if (!options.complete) {
       sheet.stop();
       sheet.done();
@@ -352,13 +351,12 @@ export function mountSkLogin(options: SkLoginWidgetOptions): SkLoginWidget {
   };
 
   const tick = async () => {
-    if (!sheet.alive()) return sheet.expire();
     const mine = generation;
     try {
       const body = await transport.status(sid);
       // While we waited, polling may have been stopped (code entry, close,
       // a new request): the answer is about a stale sid, leave the screen alone.
-      if (!pollTimer || mine !== generation) return;
+      if (!sheet.watching() || mine !== generation) return;
       const { state, reason, message, expiresInMs, ...extra } = body;
       if (state === 'authenticated') return finish(extra);
       if (state === 'denied') return deny(reason, message);
@@ -393,7 +391,7 @@ export function mountSkLogin(options: SkLoginWidgetOptions): SkLoginWidget {
     codeInput.classList.remove('error');
   };
 
-  // A new request: sid and QR from the server, polling every pollMs. A new
+  // A new request: sid and QR from the server, then the status is followed. A new
   // request is made only on open and on "Refresh": we do not breed sessions.
   const start = async () => {
     sheet.stop();
@@ -410,7 +408,7 @@ export function mountSkLogin(options: SkLoginWidgetOptions): SkLoginWidget {
       if (mine !== generation || !sheet.isOpen()) return;
       sid = init.sid;
       sheet.showQr(init);
-      pollTimer = window.setInterval(tick, sheet.pollMs);
+      sheet.watch(sid, tick, transport.subscribe);
     } catch {
       if (mine === generation && sheet.isOpen()) sheet.expire('offline');
     }
@@ -448,7 +446,7 @@ export function mountSkLogin(options: SkLoginWidgetOptions): SkLoginWidget {
       return;
     }
     generation++;
-    stopPoll();
+    sheet.unwatch();
     if (!transport.cancel) {
       sid = '';
       return;

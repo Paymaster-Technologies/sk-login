@@ -1,5 +1,5 @@
 import { Body, Controller, Get, Inject, Logger, Post, Query, Req, Res, type Type } from '@nestjs/common';
-import { LoginError, contextFromHeaders, isKind, langFromAcceptLanguage, requestFields } from '@paymastech/sk-login-core';
+import { LoginError, SavePacketError, contextFromHeaders, isKind, langFromAcceptLanguage, requestFields } from '@paymastech/sk-login-core';
 
 import {
   DEFAULT_DATA_MAX_BODY,
@@ -7,6 +7,7 @@ import {
   SK_LOGIN_ENDPOINT,
   SK_LOGIN_OPTIONS,
   SK_REQUEST_ENDPOINT,
+  SK_SAVE_ENDPOINT,
   type SkLoginModuleOptions,
 } from './options.js';
 import { SkLoginService } from './sk-login.service.js';
@@ -21,13 +22,15 @@ interface Reply {
 
 /**
  * The app's endpoints at the root of the application, where Secret Keeper
- * derives them from the site (protocol § 4.5-4.6; an application below the
+ * derives them from the site (protocol § 4.5-4.8; an application below the
  * root of its host names its path in `target.site` and gets these routes
  * under that path from its global prefix or its proxy):
  *
  *   POST sk/login       raw text/plain envelope;
  *                       200 challenge envelope | 200 {sent:true} | 204 (cancel) | 4xx {error, message}
  *   POST sk/request     raw envelope (only with `dataRequest`); 200 challenge envelope | 204 | 4xx {error, message}
+ *   POST sk/save        raw envelope (only with `save`); 200 challenge or packet envelope | 202 (the page
+ *                       has not confirmed yet) | 204 (done, cancel) | 4xx {error, message}
  *
  * The page's routes under a prefix (`api/sk` by default), the contract the
  * widget expects:
@@ -38,6 +41,10 @@ interface Reply {
  *   GET  target         public information about the service
  *   POST request/init   {kind, fields?} from a page with a session: sid, fields, payloadUrl, schemeUrl, ttlMs, qrSvg
  *   GET  request/status?sid=  poll by the owner: {state} | {state:'filled', values, sender, filledAt} once
+ *   POST save/init      {…} from a page with a session, passed to `save.offer`: sid, count, bound, payloadUrl,
+ *                       schemeUrl, ttlMs, qrSvg
+ *   GET  save/status?sid=     poll by the owner: {state[, code, sender][, saved]}
+ *   POST save/approve, save/decline  {sid} by the owner: 204 | 4xx {error}
  *   POST login, data    aliases of sk/login and sk/request from the time the endpoints were
  *                       per-service entries in the app; older app builds still post here
  *
@@ -191,12 +198,102 @@ export function createSkLoginController(prefix: string): Type<unknown> {
         json(res, 500, { error: 'internal', message: 'internal error' });
       }
     }
+
+    @Post(p('save/init'))
+    async saveInit(@Body() payload: unknown, @Req() req: any, @Res() res: Reply) {
+      const save = this.options.save;
+      if (!save?.offer) return saveNotConfigured(res);
+      const owner = await save.owner({ req, res });
+      if (!owner) return json(res, 401, { error: 'unauthorized' });
+      const offer = await save.offer({ req, res }, payload);
+      if (!offer) return json(res, 404, { error: 'nothing-to-save' });
+      const ctx = contextFromHeaders((n) => req.headers?.[n], remoteAddress(req), this.options.trustProxy ?? true);
+      try {
+        json(res, 200, await this.sk.initSave(offer.records, owner, ctx, { address: offer.address, items: offer.items }));
+      } catch (e) {
+        if (!(e instanceof SavePacketError)) throw e;
+        // The service's own records do not fit the format: its developer reads the log.
+        this.log.error(e.message);
+        json(res, 500, { error: e.code });
+      }
+    }
+
+    @Get(p('save/status'))
+    async saveStatus(@Query('sid') sid: string | undefined, @Req() req: any, @Res() res: Reply) {
+      const save = this.options.save;
+      if (!save) return saveNotConfigured(res);
+      const owner = await save.owner({ req, res });
+      if (!owner) return json(res, 401, { error: 'unauthorized' });
+      json(res, 200, await this.sk.pollSave(sid ?? '', owner));
+    }
+
+    @Post(p('save/approve'))
+    saveApprove(@Body() payload: unknown, @Req() req: any, @Res() res: Reply) {
+      return this.saveAnswer(payload, req, res, (sid, owner) => this.sk.approveSave(sid, owner));
+    }
+
+    @Post(p('save/decline'))
+    saveDecline(@Body() payload: unknown, @Req() req: any, @Res() res: Reply) {
+      return this.saveAnswer(payload, req, res, (sid, owner) => this.sk.declineSave(sid, owner));
+    }
+
+    /** The person's answer on the page: "Hand over" or "Decline". */
+    private async saveAnswer(payload: unknown, req: any, res: Reply, answer: (sid: string, owner: string) => Promise<void>) {
+      const save = this.options.save;
+      if (!save) return saveNotConfigured(res);
+      const owner = await save.owner({ req, res });
+      if (!owner) return json(res, 401, { error: 'unauthorized' });
+      const sid = (payload as { sid?: unknown } | undefined)?.sid;
+      if (typeof sid !== 'string') return json(res, 400, { error: 'bad-json' });
+      try {
+        await answer(sid, owner);
+        res.status(204).header('cache-control', 'no-store').send();
+      } catch (e) {
+        if (e instanceof LoginError) return json(res, e.status, { error: e.code });
+        this.log.error('unexpected', e instanceof Error ? e.stack : String(e));
+        json(res, 500, { error: 'internal' });
+      }
+    }
+
+    @Post(SK_SAVE_ENDPOINT)
+    async save(@Req() req: any, @Res() res: Reply) {
+      if (!this.options.save) return saveNotConfigured(res);
+      const lang = langFromAcceptLanguage(req.headers?.['accept-language']);
+      let body: string;
+      try {
+        body = await rawBody(req, this.options.save.maxBodyBytes ?? DEFAULT_MAX_BODY);
+      } catch {
+        return json(res, 413, { error: 'bad-envelope', message: 'body too large' });
+      }
+      try {
+        const reply = await this.sk.handleSaveEnvelope(body, lang);
+        // The kind only: the packet is never logged.
+        this.log.log(`save ${reply.kind}`);
+        if (reply.kind === 'challenge' || reply.kind === 'packet') {
+          res.status(200).header('cache-control', 'no-store').type('text/plain; charset=utf-8').send(reply.armored);
+          return;
+        }
+        // waiting: the page has not confirmed yet, the app repeats the claim.
+        res.status(reply.kind === 'waiting' ? 202 : 204).header('cache-control', 'no-store').send();
+      } catch (e) {
+        if (e instanceof LoginError) {
+          this.log.log(`save ${e.status} ${e.code}: ${e.message}`);
+          return json(res, e.status, { error: e.code, message: e.message });
+        }
+        this.log.error('unexpected', e instanceof Error ? e.stack : String(e));
+        json(res, 500, { error: 'internal', message: 'internal error' });
+      }
+    }
   }
   return SkLoginController;
 }
 
 function notConfigured(res: Reply): void {
   json(res, 404, { error: 'not-configured', message: 'data requests are not enabled on this service' });
+}
+
+function saveNotConfigured(res: Reply): void {
+  json(res, 404, { error: 'not-configured', message: 'saving to the vault is not enabled on this service' });
 }
 
 function json(res: Reply, status: number, body: unknown): void {

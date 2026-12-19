@@ -7,7 +7,10 @@ on the same device, waiting for confirmation, manual code entry, refusal
 and timeout screens.
 `mountSkRequest` is "fill from Secret Keeper": the same sheet asking the
 app for a vault record (login and password, card details, personal data)
-and handing the values to the page. A bottom sheet on narrow screens, a
+and handing the values to the page. `mountSkSave` (a draft, pre-release
+only) is "save to Secret Keeper": the site hands records to the app, the
+popup shows the QR and, when the server asks for it, the code of the app
+with "Hand over" and "Decline". A bottom sheet on narrow screens, a
 centered card on wide ones. No framework, about 40 KB, injects its own
 styles. The look is that of the popups on
 [auth.secretkeeper.net](https://auth.secretkeeper.net), the reference consumer.
@@ -15,7 +18,8 @@ styles. The look is that of the popups on
 Works against the routes mounted by
 [`@paymastech/sk-login-nestjs`](https://www.npmjs.com/package/@paymastech/sk-login-nestjs)
 or any adapter on top of `@paymastech/sk-login-core` (`init`, `status`,
-`code` for the sign-in; `request/init`, `request/status` for data requests).
+`code` for the sign-in; `request/init`, `request/status` for data requests;
+`save/init`, `save/status`, `save/approve`, `save/decline` for saving).
 
 ## Setup
 
@@ -55,9 +59,24 @@ button.onclick = () => fill.open('card-details');   // 'login-password' | 'card-
 // only some fields of the kind: fill.open('personal-data', { fields: ['name', 'email'] })
 ```
 
+Hand records to the vault (a draft: protocol § 4.8 is not final):
+
+```ts
+import { mountSkSave } from '@paymastech/sk-login-widget';
+const save = mountSkSave({
+  apiBase: '/api/sk',
+  lang: 'en',
+  onSaved: ({ saved, sender }) => { note.textContent = `In the vault: ${saved}`; },
+});
+button.onclick = () => save.open({ card: 'c-17' });   // the argument goes to the server's save/init as the JSON body
+```
+
+The records never pass through the page: the server hands them to the app
+in an envelope, the widget follows only the state.
+
 ## Options
 
-Common to both popups:
+Common to all popups:
 
 | Option | Default | Meaning |
 | --- | --- | --- |
@@ -92,7 +111,29 @@ Common to both popups:
 | `recoveryLink` | | `{ text, href?, onClick? }`: a link under every view (the QR, the waiting, the errors), e.g. "No access to Secret Keeper?"; hidden only while `complete` or `transport.cancel` runs |
 | `autoStart` | `true` | inline mode: request the QR right away on mount |
 
-Returns `{ open(), close(), destroy(), element }`. `close()` with a request
+`mountSkSave` (a draft):
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `texts` | | override any strings (`Partial<SaveTexts>`) |
+| `onSaved({ saved, sender })` | | the app reported that the records are in the vault (`saved`: how many of the packet, those already there included); the popup shows "Saved" with "Done" |
+| `onDeclined()` | | the person pressed "Decline" next to the code; the popup is already closed |
+| `onCancelled()` | | the person declined in the app (a final view) |
+| `onUnauthorized()` | reload | the page session is gone (`save/init` or `save/status` answered 401) |
+| `transport` | the module's routes under `apiBase` | own server calls: `init(payload?)`, `status(sid)`, `approve(sid)`, `decline(sid)`, `subscribe?(sid, onSignal)`; `httpSaveTransport(apiBase, fetchOpts?)` is the default one |
+
+It returns `{ open(payload?), close(), destroy(), element }`. Whether the
+popup shows a code is the server's choice per request (see "Who gets the
+records" in the repository README): with a request bound to the person's
+address it only waits; otherwise, after the scan, it shows the code the
+app shows too, and the records leave the server only after "Hand over".
+Closing the popup before the records went out declines the request on the
+server (`transport.decline`, not awaited), so an app that scanned
+meanwhile gets a refusal instead of the records. When the time runs out
+after the records went to the app, the final view says that the outcome
+is unknown: the app's report may have been lost.
+
+`mountSkLogin` returns `{ open(), close(), destroy(), element }`. `close()` with a request
 in flight ignores further answers to that sid and, when the transport has
 `cancel`, calls `transport.cancel(sid)` first: the sheet shows a waiting
 view and closes once it resolves (`onClose('user')`); a rejection keeps

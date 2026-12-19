@@ -4,7 +4,9 @@ NestJS module for sign-in through Secret Keeper. It mounts the `init`,
 `login`, `status`, `code` and `target` routes under a prefix (`api/sk` by
 default) and exports `SkLoginService`. With `dataRequest` configured it also
 mounts `request/init`, `request/status` and `data` for filling forms from
-the user's vault.
+the user's vault. With `save` configured (a draft, pre-release only) it
+mounts `save/init`, `save/status`, `save/approve`, `save/decline` and the
+app endpoint `sk/save` for handing records to the user's vault.
 
 ```bash
 npm i @paymastech/sk-login-nestjs
@@ -37,6 +39,13 @@ import { SkLoginModule } from '@paymastech/sk-login-nestjs';
         // items: ({ req }) => [{ name: 'Amount', value: orders.ofSession(req).amountText }],   // what the data is for, on the consent screen of the app
         // testMode: true,   // a staging environment: the app sends the values partly masked
       },
+      // Optional, a draft: saving to the vault (§ 4.8). `offer` answers the page's save/init with
+      // records from your own data; `address` is the Secret Keeper address of the signed-in user
+      // (only it gets the records, at once); without it the page shows a code and asks.
+      // save: {
+      //   owner: ({ req }) => ownerKey(sessions.tokenFrom(req)),
+      //   offer: async ({ req }, payload) => ({ records: await recordsFor(req, payload), address: (await sessions.userOf(req)).skAddress }),
+      // },
     }),
   ],
 })

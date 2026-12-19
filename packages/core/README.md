@@ -71,6 +71,33 @@ taken from the app's answer; any other key is ignored, so an app build that
 predates `fields` and sends the whole record keeps working. See "Data
 request" in the repository README.
 
+Saving to the vault (protocol § 4.8, a draft: pre-release only, the format
+may change), the opposite direction:
+
+```ts
+import { SkSave, SavePacketError, ownerKey } from '@paymastech/sk-login-core';
+
+const save = new SkSave({ identity, site: 'example.com' });
+
+// POST save/init (browser): the records come from your own data for the session.
+// `address` binds the request to the profile the person signed in with: it gets the
+// records at once and no other profile does. Without it the page must show the code.
+const init = await save.init(records, ownerKey(sessionToken), ctx, { address: user.skAddress });   // throws SavePacketError for records the app would refuse
+
+// POST /sk/save (phone, text/plain)
+const r = await save.handleEnvelope(bodyText, lang);
+// 'challenge' | 'packet' -> reply with r.armored as text/plain; 'waiting' -> 202, empty body; 'saved' | 'cancelled' -> 204
+
+// GET save/status (browser): { state } | { state: 'waiting', code, sender } | { state: 'saved', sender, saved }
+const poll = await save.poll(sid, ownerKey(sessionToken));
+// POST save/approve, save/decline (browser): the buttons next to the code
+await save.approve(sid, ownerKey(sessionToken));
+await save.decline(sid, ownerKey(sessionToken));
+```
+
+The packet is wiped from the store when it is handed over or the request
+ends. See "Saving to the vault (draft)" in the repository README.
+
 Several replicas need a shared request store: `store` of both classes takes
 any `SidStore` (`get`, `set(entry, ttlMs, expectedRev?)`, `delete(sid,
 expectedRev?)`, both conditional on the revision and atomic);
@@ -80,7 +107,7 @@ for a data request), to signal the page instead of polling. `EntrySeal`
 encrypts an entry for a store outside the process with a key derived from
 the server identity. See "Running in a cluster" in the repository README.
 
-Exports: `SkLogin`, `SkDataRequest`, `LoginError`, `MemoryPendingStore`,
+Exports: `SkLogin`, `SkDataRequest`, `SkSave`, `SavePacketError`, `checkSavePacket`, `savePacket`, `SAVE_LIMITS`, `saveMeta`, `LoginError`, `MemoryPendingStore`,
 `MemorySidStore`, `PendingStore`, `DataRequestStore`, `SidStore`, `SidEntry`,
 `changeEntry`, `EntrySeal`, `LoginStateEvent`, `DataStateEvent`,
 `KINDS`, `isKind`, `requestFields`, `ownerKey`, `resolveService`, `normalizeSite`, `SITE_HOST_RE`, `SITE_PATH_RE`, `TargetInfo`, `contextFromHeaders`, `describeContext`,

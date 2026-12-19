@@ -1,10 +1,10 @@
-// The sheet shared by the sign-in and the data request popups: a <dialog>
+// The sheet shared by the sign-in, the data request and the save popups: a <dialog>
 // styled like the Secret Keeper app sheets (a bottom sheet on a narrow
 // screen, a centered card on a wide one), the QR block with the app button, the TTL
 // countdown as a shrinking ring around the logo in the QR (like the TOTP
 // card in the app), the nested "QR expired / offline" sheet with
 // "Refresh", the "app did not open" hint and the final info views. The
-// owner (login.ts, request.ts) supplies the flow-specific views, the init
+// owner (login.ts, request.ts, save.ts) supplies the flow-specific views, the init
 // request and the status polling.
 //
 // With `container` the same sheet is rendered inline into the given element
@@ -152,6 +152,12 @@ export interface SheetConfig {
   infoViews?: string[];
   /** Views while a server call runs (finishing, cancelling): no countdown, no footer; the owner locks the sheet. */
   busyViews?: string[];
+  /**
+   * Views past the scan and the final view each of them turns into when
+   * the time runs out (`challenged` turns into `timeout` on its own). From
+   * any other view the nested "QR expired" sheet with "Refresh" is shown.
+   */
+  timeoutViews?: Record<string, string>;
 }
 
 export type ExpireReason = 'expired' | 'offline';
@@ -172,6 +178,7 @@ export const ICON = (body: string, cls = '') =>
 /** The person declined in the app: a neutral cross, neither an error (danger) nor an info (primary). */
 export const CANCEL_ICON = ICON('<circle cx="12" cy="12" r="8.5"/><path d="M9 9l6 6M15 9l-6 6"/>', 'muted');
 export const CLOCK_ICON = ICON('<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>');
+export const DONE_ICON = ICON('<circle cx="12" cy="12" r="8.5"/><path d="M8 12.3l2.8 2.8L16 9.6"/>');
 export const ERROR_ICON = ICON('<circle cx="12" cy="12" r="8.5"/><path d="M12 8v4.5M12 15.5v.5"/>', 'danger');
 
 export function esc(s: string): string {
@@ -283,6 +290,7 @@ export function createSheet(cfg: SheetConfig): Sheet {
   const uid = `skl${Math.random().toString(36).slice(2, 8)}`;
   const infoViews = new Set(['cancelled', 'timeout', ...(cfg.infoViews ?? [])]);
   const busyViews = new Set(cfg.busyViews ?? []);
+  const timeoutViews: Record<string, string> = { challenged: 'timeout', ...cfg.timeoutViews };
   const inline = !!options.container;
 
   const dialog = inline ? null : doc.createElement('dialog');
@@ -511,7 +519,7 @@ export function createSheet(cfg: SheetConfig): Sheet {
 
   const expire = (reason: ExpireReason = 'expired') => {
     stop();
-    if (reason === 'expired' && current === 'challenged') return reopen('timeout');
+    if (reason === 'expired' && timeoutViews[current]) return reopen(timeoutViews[current]);
     expiredTitle.textContent = reason === 'offline' ? t.offline : t.expired;
     expired.classList.remove('skl-hidden');
     el('refresh').focus();

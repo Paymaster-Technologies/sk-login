@@ -16,10 +16,11 @@ SkLoginModule.forRoot({
   access,
   store: new RedisSidStore({ redis, identity }),
   dataRequest: { store: new RedisSidStore({ redis, identity }) },
+  // save: { ..., store: new RedisSidStore({ redis, identity }) },   // saving to the vault (a draft): the records wait in the store, encrypted, until the app takes them
 });
 ```
 
-One class serves both stores. `ioredis` is a peer dependency: `Redis` and `Cluster` clients both fit.
+One class serves every store. `ioredis` is a peer dependency: `Redis` and `Cluster` clients both fit.
 
 - Writes are atomic by revision (one Lua script each): the code attempt limit and "the result is handed over once" hold on any number of replicas.
 - An entry is encrypted with a key derived from the server seed phrase. Redis sees the sid, the revision and the time to live, not the code and not the values the user sent. All replicas must be started with the same seed phrase.

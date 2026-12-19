@@ -9,6 +9,10 @@
 //   POST /demo/phone-data?sid=…&kind=…  data request: sk-data-request, then sk-data
 //                                    with a sample record of that kind (&cancel=1 cancels);
 //                                    &fields=k1,k2 as in the link when the page narrowed the request
+//   POST /demo/phone-save?sid=…      saving to the vault: sk-save-request, sk-save-claim (repeated while
+//                                    the page shows the code and waits for "Hand over"), then sk-save-done;
+//                                    &cancel=1 declines in the app after the records arrived. The reply
+//                                    names the records, never their values.
 
 import { Controller, Inject, Post, Query, Res } from '@nestjs/common';
 import {
@@ -21,6 +25,7 @@ import {
   loginMeta,
   requestFields,
   requestMeta,
+  saveMeta,
 } from '@paymastech/sk-login-core';
 import { SkLoginService } from '@paymastech/sk-login-nestjs';
 
@@ -92,6 +97,43 @@ export class FakePhoneController {
       const values = Object.fromEntries(fields.filter((key) => key in samples[kind]).map((key) => [key, samples[kind][key]]));
       await this.sk.handleDataEnvelope(envelope('sk-data', JSON.stringify(values), { code }), 'ru');
       res.type('application/json').send(JSON.stringify({ sent: true, items, address: phone.address }));
+    } catch (e) {
+      res.status(400).type('application/json').send(JSON.stringify({ error: e instanceof Error ? e.message : String(e) }));
+    }
+  }
+
+  @Post('phone-save')
+  async save(@Query('sid') sid: string, @Query('cancel') cancel: string | undefined, @Res() res: any) {
+    const save = this.sk.save;
+    const to = this.sk.serverAddress;
+    try {
+      if (!save) throw new Error('saving is not configured');
+      const envelope = (type: string, extra: { code?: string; challenge?: number; saved?: number } = {}) =>
+        encryptEnvelope({ sender: phone, recipientAddress: to, plaintext: '', meta: saveMeta(save.target, type, sid, extra) });
+      const first = await save.handleEnvelope(envelope('sk-save-request', { challenge: 2 }), 'en');
+      if (first.kind !== 'challenge') throw new Error(first.kind);
+      const challenge = decryptEnvelope({ recipient: phone, armored: extractArmor(first.armored) });
+      const { code } = JSON.parse(challenge.text) as { code: string };
+      // The app repeats the same claim every two seconds while the page
+      // shows the code; here for a minute at most.
+      let reply = await save.handleEnvelope(envelope('sk-save-claim', { code }), 'en');
+      const waited = reply.kind === 'waiting';
+      if (waited) console.log(`fake phone: the code is ${code}, press "Hand over" on the page`);
+      for (let i = 0; reply.kind === 'waiting' && i < 60; i++) {
+        await new Promise((resolve) => setTimeout(resolve, 1000));
+        reply = await save.handleEnvelope(envelope('sk-save-claim', { code }), 'en');
+      }
+      if (reply.kind !== 'packet') throw new Error(reply.kind);
+      const packet = JSON.parse(decryptEnvelope({ recipient: phone, armored: extractArmor(reply.armored) }).text) as {
+        records: { type: string; typeName: string; title?: string; fields: unknown[] }[];
+      };
+      const records = packet.records.map((r) => ({ type: r.type, typeName: r.typeName, title: r.title, fields: r.fields.length }));
+      if (cancel) {
+        await save.handleEnvelope(envelope('sk-save-cancel'), 'en');
+        return res.type('application/json').send(JSON.stringify({ cancelled: true, code, waited, records }));
+      }
+      await save.handleEnvelope(envelope('sk-save-done', { saved: packet.records.length }), 'en');
+      res.type('application/json').send(JSON.stringify({ saved: packet.records.length, code, waited, records, address: phone.address }));
     } catch (e) {
       res.status(400).type('application/json').send(JSON.stringify({ error: e instanceof Error ? e.message : String(e) }));
     }

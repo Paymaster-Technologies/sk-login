@@ -15,6 +15,11 @@ the site asks for a login and password, card details or personal data, the
 user picks a record in the app, and the values land in the form fields of
 the page that asked. See ["Data request"](#data-request).
 
+A pre-release adds the opposite direction, saving to the vault: the site
+hands records to the user (a password it has just issued, recovery codes,
+a gift card) and the app stores them. See
+["Saving to the vault (draft)"](#saving-to-the-vault-draft).
+
 The reference consumer is [auth.secretkeeper.net](https://auth.secretkeeper.net):
 a demo site on these packages (core on the server, the widget in the
 browser) with both flows live, sign-in and filling a form from the vault.
@@ -31,11 +36,11 @@ The repository is a monorepo of four packages and an example:
 
 | Package | What it is |
 | --- | --- |
-| [`@paymastech/sk-login-core`](packages/core) | Framework-agnostic protocol: envelope cryptography, sign-in requests (`SkLogin`), data requests (`SkDataRequest`), challenge code, verification, stores. |
+| [`@paymastech/sk-login-core`](packages/core) | Framework-agnostic protocol: envelope cryptography, sign-in requests (`SkLogin`), data requests (`SkDataRequest`), saving to the vault (`SkSave`, a draft), challenge code, verification, stores. |
 | [`@paymastech/sk-login-nestjs`](packages/nestjs) | NestJS module: `SkLoginModule.forRoot(...)` mounts the sign-in routes (and the data request routes when configured) and provides `SkLoginService`. |
-| [`@paymastech/sk-login-widget`](packages/widget) | Browser popups: sign-in (QR, "with the app" button, waiting, manual code, refusal, timeout) and "fill from Secret Keeper". Own transport, `complete` step and inline mode for second-factor pages. No framework, ESM plus a single IIFE file. |
+| [`@paymastech/sk-login-widget`](packages/widget) | Browser popups: sign-in (QR, "with the app" button, waiting, manual code, refusal, timeout) "fill from Secret Keeper" and "save to Secret Keeper" (a draft). Own transport, `complete` step and inline mode for second-factor pages. No framework, ESM plus a single IIFE file. |
 | [`@paymastech/sk-login-redis`](packages/redis) | Request store in Redis for a service on several replicas: atomic by revision, entries encrypted with a key derived from the server seed phrase. See ["Running in a cluster"](#running-in-a-cluster). |
-| [`examples/nestjs-demo`](examples/nestjs-demo) | Working application: module + widget + cookie session + a card form filled from the vault, events instead of polling, optionally several replicas on one Redis, plus a phone emulation for development. |
+| [`examples/nestjs-demo`](examples/nestjs-demo) | Working application: module + widget + cookie session + a card form filled from the vault, sample records saved to the vault, events instead of polling, optionally several replicas on one Redis, plus a phone emulation for development. |
 
 Adapters for other frameworks (Express, Fastify, Next.js, Koa) are built
 on top of `core` in a few dozen lines, see ["Other frameworks"](#other-frameworks).
@@ -249,6 +254,132 @@ the widget passes `masked: true` to `onFilled`. Treat such values as a
 sample of the format, not as data: do not store them. Keep the option off
 in production: the form would be filled with asterisks.
 
+## Saving to the vault (draft)
+
+> A draft: protocol § 4.8 is not final and the format may still change.
+> It ships only in the pre-release `0.10.0-beta.1` and needs a Secret
+> Keeper build that knows the exchange (a beta; released builds answer
+> that the link is not supported). Do not build production flows on it yet.
+
+```bash
+R=https://github.com/Paymaster-Technologies/sk-login/releases/download/v0.10.0-beta.1
+npm i $R/paymastech-sk-login-core-0.10.0-beta.1.tgz $R/paymastech-sk-login-nestjs-0.10.0-beta.1.tgz $R/paymastech-sk-login-widget-0.10.0-beta.1.tgz
+```
+
+The mirror of a data request: the site hands records to the person and
+the app stores them in the vault. The records travel in an envelope
+encrypted to the app, never in a link: the link (the QR, the button)
+carries only a one-time sid, the site and the server address, as in
+sign-in. The app asks the person once, on its own screen, with the
+records in front of them; the page never sees what was saved, only how
+many records.
+
+```ts
+// server: records come from your own data for the session, never from the page
+SkLoginModule.forRoot<User>({
+  // ...
+  save: {
+    owner: ({ req }) => {
+      const token = sessions.tokenFrom(req);
+      return token ? ownerKey(token) : undefined;
+    },
+    offer: async ({ req }, payload) => {
+      const user = await sessions.userOf(req);
+      const card = await giftCards.issuedFor(user, (payload as { card?: string }).card);
+      if (!card) return undefined;                      // 404 nothing-to-save
+      return {
+        records: [
+          {
+            type: 'shop.example:gift-card',             // your own type: <host>:<name>
+            typeName: 'Gift card',                      // captions are yours, in the language of the page
+            title: `Gift card for ${card.amountText}`,
+            description: 'Name the code at the checkout.',
+            fields: [
+              { key: 'number', name: 'Number', value: card.number },
+              { key: 'code', name: 'Code', value: card.code, type: 'secret' },
+            ],
+          },
+        ],
+        address: user.skAddress,                        // signed in through Secret Keeper: see below
+      };
+    },
+  },
+});
+```
+
+```html
+<script>
+  const save = SkLoginWidget.mountSkSave({ apiBase: '/api/sk', lang: 'en', onSaved: ({ saved }) => showSaved(saved) });
+  document.querySelector('#to-vault').addEventListener('click', () => save.open({ card: 'c-17' }));
+</script>
+```
+
+### Who gets the records
+
+Whoever scans the QR first makes the request, so the server must know it
+hands the records to the right person. There are two ways, and the server
+picks one per request:
+
+- **Bound to an address** (`address` in the offer): the person signed in
+  to the site through Secret Keeper, so the site knows their `sk1…`
+  address. Only that profile gets the records, and it gets them at once,
+  with no question on the page. Any other profile is refused
+  (`access-denied`) and does not take the request. Use this whenever the
+  address is known: it is the stronger way.
+- **Confirmation on the page** (no `address`): after the scan the app
+  shows a code, the popup shows the same code with "Hand over" and
+  "Decline". The records leave the server only after "Hand over". The
+  person must compare the codes: a stranger who scanned the QR sees a code
+  too, and only the comparison tells the two apart. This is as strong as
+  the person is attentive.
+
+### Records
+
+A packet holds up to 20 records; the whole packet is at most 64 KiB.
+
+| Property | Meaning |
+| --- | --- |
+| `type` | A known type (`login-password`, `totp`, `text-note`, `links`): the app stores a record of its own kind. Or your own type `<host>:<name>`, lower-case: the app stores it in the general form ("site data") and shows it by your captions |
+| `typeName` | The type for the person ("Gift card"), at most 100 characters |
+| `title` | The record name, optional; without it the record is named `typeName` |
+| `description` | What the record is and how to use it, optional, at most 500 characters |
+| `fields` | 1 to 30 fields: `{ key?, name, value, type? }`. `name` is the caption (at most 60), `value` a non-empty string (at most 4000), `type` is `text` (default), `secret` (masked in the app) or `multiline`. `key` names the field for a program (latin letters, digits, `. - _`), unique in the record |
+
+Fields of the known types, selected by `key`:
+
+| Type | Keys | Conditions |
+| --- | --- | --- |
+| `login-password` | `site`, `login`, `password` | `password` is required. `site`, if given, must be your host or its subdomain (optionally with `http(s)://`, a port and a path); without it the app puts your host. A password for another site is refused: `foreign-site` |
+| `totp` | `secret`, `issuer`, `account`, `algorithm`, `digits`, `period` | `secret` is required, base32; `algorithm` SHA1 / SHA256 / SHA512, `digits` 6 to 8, `period` 1 to 3600 |
+| `text-note` | `text` | exactly this one field |
+| `links` | `items` | exactly this one field: lines `- [title](url)` or `- url`, every address `http(s)://` |
+
+Any other field of a `login-password` or a `totp` (another `key` or no
+`key`) is kept in the record as an extra field under your caption.
+
+The app refuses a packet as a whole if any record breaks these rules, so
+the library checks the packet by the same rules before it issues a sid:
+`init` throws `SavePacketError` (`code`: `bad-packet`, `bad-version`,
+`foreign-site`; the message says which record and why). The check and the
+app's parser run on the same test vectors. `checkSavePacket(text, site)`
+and `savePacket(records, site)` are exported for your own tests.
+
+### What the page learns
+
+`GET save/status` answers the session that opened the request:
+`new`, `challenged` (the app scanned), `waiting` (with `code` and
+`sender`: show the code and ask), `approved`, `delivered` (the records are
+in the app, the person is looking at them), `saved` (with `saved`: how
+many records of the packet are in the vault now, those that were already
+there included), `cancelled` (declined in the app), `declined` (on the
+page), `expired`. The records are wiped from the store the moment they
+are handed over or the request ends; they are never logged.
+
+The app reports `saved` once, without waiting for an answer. If that
+report is lost, the page stays in `delivered` until the time runs out and
+the widget says that the outcome is unknown. Do not tie anything
+irreversible to `saved`.
+
 ## How the app finds your server
 
 The QR (and the "Sign in with the app" link) is
@@ -343,6 +474,7 @@ Keeper derives them from the host in the QR:
 | --- | --- | --- | --- |
 | `POST /sk/login` | app | `text/plain`, envelope | challenge envelope `text/plain` (for `sk-login`), `{ sent: true }` (for `sk-login-code`), `204` (for `sk-login-cancel`) or `4xx { error, message }` |
 | `POST /sk/request` | app | `text/plain`, envelope | challenge envelope `text/plain` (for `sk-data-request`), `204` (for `sk-data` and `sk-data-cancel`) or `4xx { error, message }`; `404 not-configured` without `dataRequest` |
+| `POST /sk/save` (draft) | app | `text/plain`, envelope | challenge envelope `text/plain` (for `sk-save-request`); for `sk-save-claim` the packet envelope `text/plain`, or `202` with an empty body while the page has not confirmed (the app repeats the claim); `204` (for `sk-save-done` and `sk-save-cancel`) or `4xx { error, message }`; `404 not-configured` without `save` |
 
 The page's routes live under the prefix `api/sk` (`routePrefix` in
 `forRoot`/`forRootAsync`):
@@ -355,9 +487,12 @@ The page's routes live under the prefix `api/sk` (`routePrefix` in
 | `GET target` | humans, agents | | `{ id, site?, v, url, requestUrl?, serverAddress, checkDigits }`; for a site `url` and `requestUrl` are `https://<site>/sk/…` |
 | `POST request/init` | browser | `{ kind, fields? }` | `{ sid, kind, fields, payloadUrl, schemeUrl, expiresAt, ttlMs, expiresInMs, qrSvg? }` (`fields` is the request set: the asked keys in dictionary order, or the whole dictionary), `401 { error: 'unauthorized' }`, `400 { error: 'bad-kind' }`, `400 { error: 'bad-fields' }`; with `dataRequest` only |
 | `GET request/status?sid=` | browser | | `{ state, expiresInMs }` for `new` and `challenged`, `{ state }` for `cancelled` and `expired`, `{ state: 'filled', values, sender, filledAt, masked? }` (`masked: true` when the app sent the values masked, see "Test mode"); with `dataRequest` only |
+| `POST save/init` (draft) | browser | any JSON, passed to `save.offer` | `{ sid, count, bound, payloadUrl, schemeUrl, expiresAt, ttlMs, expiresInMs, qrSvg? }`, `401 { error: 'unauthorized' }`, `404 { error: 'nothing-to-save' }`, `500 { error: 'bad-packet' \| 'bad-version' \| 'foreign-site' }` when your records break the format (the reason is in the server log); with `save` only |
+| `GET save/status?sid=` (draft) | browser | | `{ state, expiresInMs }` for `new`, `challenged`, `approved`; `{ state: 'waiting', code, sender, expiresInMs }`; `{ state: 'delivered', sender }`; `{ state: 'saved', sender, saved }`; `{ state }` for `cancelled`, `declined`, `expired`; with `save` only |
+| `POST save/approve`, `POST save/decline` (draft) | browser | `{ sid }` | `204`, `401`, `404 { error: 'sid-expired' }` (unknown, expired or another session's request), `409 { error: 'in-progress' }` (nothing to confirm or decline in this state); with `save` only |
 | `POST login`, `POST data` | older app builds | as `/sk/login` and `/sk/request` | aliases from the time the endpoints were per-service entries in the app |
 
-Without `dataRequest` these routes answer `404 { error: 'not-configured' }`.
+Without `dataRequest` (or `save` for the save routes) these routes answer `404 { error: 'not-configured' }`.
 
 `error` codes in replies to the app and the browser:
 
@@ -368,7 +503,8 @@ Without `dataRequest` these routes answer `404 { error: 'not-configured' }`.
 | `in-progress` | 409 | a request from another address is already in progress for this sid, or a code/cancel arrived without a request |
 | `sid-expired` | 404 | the sid is not found or has expired (2 minutes by default) |
 | `code-invalid` | 400 / 410 | the code did not match; after 5 attempts the request is closed (410) |
-| `access-denied` | 403 | `access` returned `denied`; `reason` carries its reason |
+| `access-denied` | 403 | `access` returned `denied`; `reason` carries its reason. Saving (draft): the request is bound to another Secret Keeper profile |
+| `declined` | 403 | (saving, draft) the person pressed "Decline" on the page; the waiting app gets this refusal |
 | `kind-mismatch` | 400 | (data request) the app sent a record of another kind than the one requested, or values that are not a JSON object of strings |
 
 Flow: the browser calls `init`, draws a QR with `payloadUrl`, polls
@@ -407,6 +543,7 @@ request is marked `used`, and further `status` calls for this sid answer
 | `qr` | `true` | include `qrSvg` in `init` |
 | `maxBodyBytes` | 16 KiB | envelope body limit |
 | `dataRequest` | off | data requests: `{ owner({ req, res }), items?({ req, res }, kind), store?, onState?({ sid, state, owner }), ttlMs?, testMode? (off), maxBodyBytes? (64 KiB) }`, see "Data request" |
+| `save` (draft) | off | saving to the vault: `{ owner({ req, res }), offer?({ req, res }, payload), store?, onState?({ sid, state, owner }), ttlMs?, maxBodyBytes? (16 KiB) }`, see "Saving to the vault (draft)" |
 | `routePrefix` | `api/sk` | route prefix |
 
 `forRootAsync({ imports, inject, useFactory, routePrefix })` for
@@ -616,7 +753,7 @@ npm run build      # dist for core, redis, nestjs, widget
 npm run check      # tsc for all packages + vitest
 REDIS_URL=redis://127.0.0.1:6379 npm run check   # the same plus the Redis store against a live Redis (skipped without it)
 npm run demo       # http://localhost:3000, random mnemonic
-DEMO_FAKE_PHONE=1 npm run demo   # plus POST /demo/phone?sid=… instead of a phone
+DEMO_FAKE_PHONE=1 npm run demo   # plus POST /demo/phone?sid=… instead of a phone (phone-data, phone-save for the other flows)
 SK_TEST_MODE=1 npm run demo      # data requests in the test mode: the app sends masked values
 # several replicas on one Redis: the same mnemonic, different ports
 REDIS_URL=redis://127.0.0.1:6379 SK_SERVER_MNEMONIC="…" PORT=3000 npm run demo
@@ -625,7 +762,10 @@ REDIS_URL=redis://127.0.0.1:6379 SK_SERVER_MNEMONIC="…" PORT=3001 npm run demo
 
 The envelope cryptography (`packages/core/src/crypto`) is synced from the
 Secret Keeper browser extension with `npm run sync-sk-crypto`; the source
-revision is recorded in `SYNCED_FROM`.
+revision is recorded in `SYNCED_FROM`. The packet vectors of saving to
+the vault (`packages/core/test/fixtures/save_vectors.json`) come from the
+Secret Keeper protocol vectors with `npm run sync-save-vectors`: the app's
+parser runs on the same file.
 
 ## License
 

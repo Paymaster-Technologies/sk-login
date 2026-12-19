@@ -13,6 +13,8 @@ import {
   loginMeta,
   ownerKey,
   requestMeta,
+  saveMeta,
+  type SaveRecord,
 } from '@paymastech/sk-login-core';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -480,6 +482,126 @@ describe('data requests (§ 4.6) over HTTP', () => {
       expect(JSON.stringify(events)).not.toContain('4111');
     } finally {
       await cluster.close();
+    }
+  });
+});
+
+describe('saving to the vault (§ 4.8) over HTTP', () => {
+  const giftCard: SaveRecord = {
+    type: 'demo.example:gift-card',
+    typeName: 'Gift card',
+    fields: [{ key: 'code', name: 'Code', value: '7QX9-2MLD', type: 'secret' }],
+  };
+  const save = (type: string, sid: string, extra: { code?: string; challenge?: number; saved?: number } = {}) =>
+    encryptEnvelope({ sender: phone, recipientAddress: server.address, plaintext: '', meta: saveMeta(TARGET, type, sid, extra) });
+
+  it('answers not-configured without the save option', async () => {
+    const http = request(app.getHttpServer());
+    await http.post('/auth/sk/save/init').send({}).expect(404);
+    await http.get('/auth/sk/save/status?sid=x').expect(404);
+    await http.post('/auth/sk/save/approve').send({ sid: 'x' }).expect(404);
+    await http.post('/auth/sk/save/decline').send({ sid: 'x' }).expect(404);
+    await http.post('/sk/save').set('content-type', 'text/plain').send('hello').expect(404);
+  });
+
+  it('both ways: the bound address gets the packet at once, another session confirms on the page', async () => {
+    const states: string[] = [];
+    @Module({
+      imports: [
+        SkLoginModule.forRoot<User>({
+          mnemonic: MNEMONIC,
+          target: { site: TARGET },
+          access: async (address): Promise<AccessDecision<User>> => ({ kind: 'granted', user: { address } }),
+          save: {
+            owner: ({ req }) => (req.headers['x-session'] ? ownerKey(req.headers['x-session']) : undefined),
+            // The records come from the service's own data; the body only names the sample.
+            offer: ({ req }, payload) => {
+              const sample = (payload as { sample?: unknown } | undefined)?.sample;
+              if (sample === 'broken') return { records: [{ ...giftCard, fields: [] }] };
+              if (sample !== 'gift-card') return undefined;
+              return {
+                records: [giftCard],
+                address: req.headers['x-signed-in'] ? phone.address : undefined,
+                items: [{ name: 'Order', value: '#17' }],
+              };
+            },
+            onState: (event) => void states.push(event.state),
+          },
+        }),
+      ],
+    })
+    class SaveModule {}
+    const ref = await Test.createTestingModule({ imports: [SaveModule] }).compile();
+    const saveApp = ref.createNestApplication();
+    await saveApp.init();
+    try {
+      const http = request(saveApp.getHttpServer());
+      const text = (type: string, sid: string, extra?: { code?: string; challenge?: number; saved?: number }) =>
+        http.post('/sk/save').set('content-type', 'text/plain').send(save(type, sid, extra));
+
+      await http.post('/api/sk/save/init').send({ sample: 'gift-card' }).expect(401);
+      await http.get('/api/sk/save/status?sid=x').expect(401);
+      const nothing = await http.post('/api/sk/save/init').set('x-session', 'a').send({ sample: 'other' }).expect(404);
+      expect(nothing.body.error).toBe('nothing-to-save');
+      // Records the app would refuse: the developer's mistake, not the person's.
+      const broken = await http.post('/api/sk/save/init').set('x-session', 'a').send({ sample: 'broken' }).expect(500);
+      expect(broken.body.error).toBe('bad-packet');
+
+      // Signed in through Secret Keeper: no code on the page.
+      const bound = await http.post('/api/sk/save/init').set('x-session', 'a').set('x-signed-in', '1').send({ sample: 'gift-card' }).expect(200);
+      expect(bound.body).toMatchObject({ count: 1, bound: true });
+      expect(bound.body.payloadUrl).toBe(`https://secretkeeper.net/save?v=1&sid=${bound.body.sid}&site=${TARGET}&address=${server.address}`);
+      expect(bound.body.qrSvg).toContain('<svg');
+      const first = await text('sk-save-request', bound.body.sid, { challenge: 2 }).expect(200);
+      const { code, items } = JSON.parse(openChallenge(first.text).text);
+      expect(openChallenge(first.text).meta.type).toBe('sk-save-challenge');
+      expect(items[0]).toEqual({ name: 'Order', value: '#17' });
+      const packet = await text('sk-save-claim', bound.body.sid, { code }).expect(200);
+      expect(packet.headers['cache-control']).toBe('no-store');
+      const opened = openChallenge(packet.text);
+      expect(opened.meta.type).toBe('sk-save');
+      expect(JSON.parse(opened.text)).toEqual({ v: 1, records: [giftCard] });
+      await text('sk-save-done', bound.body.sid, { saved: 1 }).expect(204);
+      const saved = await http.get(`/api/sk/save/status?sid=${bound.body.sid}`).set('x-session', 'a').expect(200);
+      expect(saved.body).toEqual({ state: 'saved', sender: phone.address, saved: 1 });
+
+      // No Secret Keeper sign-in: the page shows the code and asks.
+      const open = await http.post('/api/sk/save/init').set('x-session', 'b').send({ sample: 'gift-card' }).expect(200);
+      const { sid } = open.body;
+      expect(open.body.bound).toBe(false);
+      const ch = await text('sk-save-request', sid).expect(200);
+      const shown = openChallenge(ch.text).text;
+      const waiting = await text('sk-save-claim', sid, { code: shown }).expect(202);
+      expect(waiting.text).toBe('');
+      const status = await http.get(`/api/sk/save/status?sid=${sid}`).set('x-session', 'b').expect(200);
+      expect(status.body).toMatchObject({ state: 'waiting', code: shown, sender: phone.address });
+      // Another session neither sees nor confirms the request.
+      expect((await http.get(`/api/sk/save/status?sid=${sid}`).set('x-session', 'a').expect(200)).body).toEqual({ state: 'expired' });
+      await http.post('/api/sk/save/approve').set('x-session', 'a').send({ sid }).expect(404);
+      await http.post('/api/sk/save/approve').send({ sid }).expect(401);
+      await http.post('/api/sk/save/approve').set('x-session', 'b').send({}).expect(400);
+      await http.post('/api/sk/save/approve').set('x-session', 'b').send({ sid }).expect(204);
+      await text('sk-save-claim', sid, { code: shown }).expect(200);
+      await text('sk-save-cancel', sid).expect(204);
+      expect((await http.get(`/api/sk/save/status?sid=${sid}`).set('x-session', 'b').expect(200)).body).toEqual({ state: 'cancelled' });
+
+      // "Decline" on the page: the waiting app is refused in its language.
+      const third = await http.post('/api/sk/save/init').set('x-session', 'b').send({ sample: 'gift-card' }).expect(200);
+      const ch3 = await text('sk-save-request', third.body.sid).expect(200);
+      const code3 = openChallenge(ch3.text).text;
+      await text('sk-save-claim', third.body.sid, { code: code3 }).expect(202);
+      await http.post('/api/sk/save/decline').set('x-session', 'b').send({ sid: third.body.sid }).expect(204);
+      const refused = await text('sk-save-claim', third.body.sid, { code: code3 }).set('accept-language', 'ru').expect(403);
+      expect(refused.body.error).toBe('declined');
+      expect(refused.body.message).toMatch(/[а-я]/);
+
+      expect(states).toEqual([
+        ...['challenged', 'delivered', 'saved'],
+        ...['challenged', 'waiting', 'approved', 'delivered', 'cancelled'],
+        ...['challenged', 'waiting', 'declined'],
+      ]);
+    } finally {
+      await saveApp.close();
     }
   });
 });

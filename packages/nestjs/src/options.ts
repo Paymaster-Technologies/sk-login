@@ -11,6 +11,9 @@ import type {
   LoginStateEvent,
   Messages,
   PendingStore,
+  SaveRecord,
+  SaveStateEvent,
+  SaveStore,
 } from '@paymastech/sk-login-core';
 
 /** Provider token with the module options (for forRootAsync and your own providers). */
@@ -68,6 +71,12 @@ export interface SkLoginModuleOptions<User = unknown> {
    * those routes answer 404 `not-configured` and `GET target` has no `requestUrl`.
    */
   dataRequest?: DataRequestOptions;
+  /**
+   * Saving to the vault (protocol § 4.8, a draft): routes `save/init`,
+   * `save/status`, `save/approve`, `save/decline` and the app endpoint
+   * `sk/save`. Without this option those routes answer 404 `not-configured`.
+   */
+  save?: SaveOptions;
   /** Request store; process memory by default (a single replica). Several
    *  replicas need a shared one: `RedisSidStore` of @paymastech/sk-login-redis. */
   store?: PendingStore<User>;
@@ -136,6 +145,51 @@ export interface DataRequestOptions {
   maxBodyBytes?: number;
 }
 
+/** What a page hands to the person: the answer of `SaveOptions.offer`. */
+export interface SaveOffer {
+  records: readonly SaveRecord[];
+  /**
+   * The Secret Keeper address the person signed in with: only this profile
+   * gets the records, and it gets them without a confirmation on the page.
+   * Without it the page shows a code with "Hand over" and "Decline".
+   */
+  address?: string;
+  /** Lines about the request for the app's screen, before the browser context. */
+  items?: readonly ContextItem[];
+}
+
+export interface SaveOptions {
+  /**
+   * Who owns a request: a key of the page session (e.g. `ownerKey(token)`
+   * from core over the session cookie). Only this owner sees the request
+   * and confirms it. `undefined` means no session: 401.
+   */
+  owner: (http: HttpPair) => string | undefined | Promise<string | undefined>;
+  /**
+   * What to hand over, for `save/init`: the records come from your own
+   * data for this session, `payload` (the JSON body of the page's call)
+   * only says which of them the person asked for. `undefined` means there
+   * is nothing to hand over: 404 `nothing-to-save`. A service that starts
+   * the request from its own controller calls `SkLoginService.initSave`
+   * and does not need this option.
+   */
+  offer?: (http: HttpPair, payload: unknown) => SaveOffer | undefined | Promise<SaveOffer | undefined>;
+  /** Request store; process memory by default. Several replicas need a
+   *  shared one: `RedisSidStore` of @paymastech/sk-login-redis. The
+   *  records live in it until the app takes them. */
+  store?: SaveStore;
+  /**
+   * A save request moved to a new state: the moment to signal the page
+   * over your own channel. The event has the sid, the state and the owner
+   * key, never the records or the code. Called after the change is
+   * stored; what it throws is ignored.
+   */
+  onState?: (event: SaveStateEvent) => void | Promise<void>;
+  ttlMs?: number;
+  /** Body limit of the `sk/save` route; the app's envelopes carry no data. Defaults to 16 KiB. */
+  maxBodyBytes?: number;
+}
+
 export interface SkLoginModuleAsyncOptions<User = unknown> {
   imports?: any[];
   inject?: any[];
@@ -145,8 +199,10 @@ export interface SkLoginModuleAsyncOptions<User = unknown> {
 }
 
 export const DEFAULT_ROUTE_PREFIX = 'api/sk';
-/** The app's endpoints, derived from the site by convention (protocol § 4.5-4.6). */
+/** The app's endpoints, derived from the site by convention (protocol § 4.5-4.8). */
 export const SK_LOGIN_ENDPOINT = 'sk/login';
 export const SK_REQUEST_ENDPOINT = 'sk/request';
+/** Saving to the vault (protocol § 4.8, a draft). */
+export const SK_SAVE_ENDPOINT = 'sk/save';
 export const DEFAULT_MAX_BODY = 16 * 1024;
 export const DEFAULT_DATA_MAX_BODY = 64 * 1024;

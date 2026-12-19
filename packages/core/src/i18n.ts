@@ -12,10 +12,13 @@ export interface Messages {
   /** Data request (§ 4.6): the app sent a record of another kind than the
    *  QR asked for, or values that are not a record. */
   kindMismatch: string;
-  /** Data request (§ 4.6): the app did not declare the requested set of
-   *  fields or declared another one. Current app builds show their own
-   *  text for this refusal; this one is read by a build from before
-   *  `fields`, so it asks to update. */
+  /** Saving to the vault (§ 4.8): the request is bound to another address
+   *  than the one that scanned the code. The app shows it under its own
+   *  title. */
+  saveOtherProfile: string;
+  /** Saving to the vault (§ 4.8): the person pressed "Decline" on the
+   *  page. The app has its own text for this refusal. */
+  saveDeclined: string;
   /** Request context (challenge v2). */
   from: string;
   ip: string;
@@ -27,6 +30,8 @@ export const defaultMessages: Record<Lang, Messages> = {
   ru: {
     accessDenied: 'Вход подтверждён, доступ пока не открыт. Если вас здесь ждут, следующий вход пройдёт.',
     kindMismatch: 'Сайт запрашивал другой тип данных. Обновите QR-код и попробуйте ещё раз.',
+    saveOtherProfile: 'Эти данные сайт отдаёт другому профилю Secret Keeper: тому, с которым выполнен вход на сайте.',
+    saveDeclined: 'Передачу отклонили на странице сайта.',
     from: 'Откуда',
     ip: 'IP-адрес',
     browser: 'Браузер',
@@ -35,6 +40,8 @@ export const defaultMessages: Record<Lang, Messages> = {
   en: {
     accessDenied: 'Sign-in confirmed, but access is not open yet. If you are expected here, your next sign-in will go through.',
     kindMismatch: 'The site asked for a different kind of data. Refresh the QR code and try again.',
+    saveOtherProfile: 'The site hands this data to another Secret Keeper profile: the one signed in on the site.',
+    saveDeclined: 'The transfer was declined on the page of the site.',
     from: 'Location',
     ip: 'IP address',
     browser: 'Browser',

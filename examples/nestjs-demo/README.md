@@ -4,7 +4,10 @@ A minimal NestJS application with `SkLoginModule` and the widget: a page
 with a "Sign in" button, an in-memory cookie session, `GET /me`, `GET /logout`,
 and, once signed in, a card form with "Fill from Secret Keeper" (a data
 request, protocol § 4.6). The CVV field stays empty: the page never
-receives it, the payer types it.
+receives it, the payer types it. "Save to the vault" (protocol § 4.8, a
+draft) goes the other way: the site hands made-up records to the app.
+Signed in, they go to the address of the session at once; not signed in,
+the page shows the code of the app with "Hand over" and "Decline".
 
 The page does not poll: `onState` of the module feeds a Server-Sent Events
 stream (`GET /api/sk-events?sid=…`) and the widget asks `status` on its
@@ -29,6 +32,11 @@ curl -X POST 'http://localhost:3000/demo/phone-data?sid=…&kind=card-details'  
 curl -X POST 'http://localhost:3000/demo/phone-data?sid=…&kind=card-details&cancel=1'  # declines in the app
 # a narrowed request (the link carries `fields=`): pass the same set
 curl -X POST 'http://localhost:3000/demo/phone-data?sid=…&kind=personal-data&fields=name,email'
+# saving to the vault: press a button under "Save to the vault", take the sid from the "Save in the app" link, then
+curl -X POST 'http://localhost:3000/demo/phone-save?sid=…'           # takes the records and reports "saved"
+curl -X POST 'http://localhost:3000/demo/phone-save?sid=…&cancel=1'  # takes the records and declines in the app
+# not signed in, the call waits (a minute at most) until you press "Hand over" on the page;
+# the fake phone signs in as one address, so a page signed in through it gets the records at once
 ```
 
 Several replicas on one Redis (the requests in `RedisSidStore`, the demo

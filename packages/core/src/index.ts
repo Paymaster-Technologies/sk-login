@@ -1,6 +1,7 @@
-// @paymastech/sk-login-core: sign-in (§ 4.5) and data requests (§ 4.6)
-// through Secret Keeper, framework-agnostic server side. An adapter
-// provides the HTTP routes on top of SkLogin and SkDataRequest (see
+// @paymastech/sk-login-core: sign-in (§ 4.5), data requests (§ 4.6) and
+// saving to the vault (§ 4.8, a draft) through Secret Keeper,
+// framework-agnostic server side. An adapter provides the HTTP routes on
+// top of SkLogin, SkDataRequest and SkSave (see
 // @paymastech/sk-login-nestjs), the widget is the browser popup.
 
 export {
@@ -44,6 +45,32 @@ export {
   type RequestMetaExtra,
   type SkDataRequestOptions,
 } from './request.js';
+export {
+  SAVE_KNOWN_TYPES,
+  SAVE_LIMITS,
+  SAVE_PACKET_VERSION,
+  SK_SAVE_SCHEME_URL,
+  SK_SAVE_URL,
+  SavePacketError,
+  SkSave,
+  checkSavePacket,
+  saveMeta,
+  savePacket,
+  type SaveField,
+  type SaveFieldKind,
+  type SaveInit,
+  type SaveInitOptions,
+  type SaveMetaExtra,
+  type SavePacketErrorCode,
+  type SavePending,
+  type SavePoll,
+  type SaveRecord,
+  type SaveReply,
+  type SaveState,
+  type SaveStateEvent,
+  type SaveStore,
+  type SkSaveOptions,
+} from './save.js';
 export {
   MAX_SITE_PATH_LENGTH,
   SITE_HOST_RE,

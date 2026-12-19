@@ -32,6 +32,19 @@
   <p id="filled" class="muted"></p>
 </section>
 
+<section>
+  <h2>Save to the vault</h2>
+  <p class="muted">The site hands records to Secret Keeper (protocol § 4.8, a draft). Signed in, the records go
+    to your address at once. Not signed in, the page shows the code of the app and asks before handing them over.
+    Everything here is made up.</p>
+  <p>
+    <button type="button" data-save="password">A password</button>
+    <button type="button" data-save="gift-card">A gift card</button>
+    <button type="button" data-save="recovery-codes">Recovery codes</button>
+  </p>
+  <p id="saved" class="muted"></p>
+</section>
+
 <script src="/sk-login-widget.js"></script>
 <script>
   const who = document.getElementById('who');
@@ -74,6 +87,18 @@
     onCancelled: () => { document.getElementById('filled').textContent = 'Cancelled in the app'; },
   });
   document.getElementById('fill').addEventListener('click', () => fill.open('card-details'));
+
+  const savedNote = document.getElementById('saved');
+  const save = SkLoginWidget.mountSkSave({
+    transport: { ...SkLoginWidget.httpSaveTransport('/api/sk', fetchOpts), subscribe: events },
+    lang: 'en',
+    onSaved: ({ saved, sender }) => { savedNote.textContent = 'Records in the vault: ' + saved + ', taken by ' + sender; },
+    onCancelled: () => { savedNote.textContent = 'Declined in the app'; },
+    onDeclined: () => { savedNote.textContent = 'Declined on the page'; },
+  });
+  for (const button of document.querySelectorAll('[data-save]')) {
+    button.addEventListener('click', () => { savedNote.textContent = ''; save.open({ sample: button.dataset.save }); });
+  }
 </script>
 </body>
 </html>

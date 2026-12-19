@@ -10,8 +10,14 @@ import {
   type Lang,
   type PollResult,
   type RequestContext,
+  type SaveInit,
+  type SaveInitOptions,
+  type SavePoll,
+  type SaveRecord,
+  type SaveReply,
   SkDataRequest,
   SkLogin,
+  SkSave,
   type TargetInfo,
   identityFromMnemonic,
 } from '@paymastech/sk-login-core';
@@ -31,6 +37,8 @@ export class SkLoginService<User = unknown> {
   readonly login: SkLogin<User>;
   /** Data requests (§ 4.6); undefined without the `dataRequest` option. */
   readonly request: SkDataRequest | undefined;
+  /** Saving to the vault (§ 4.8); undefined without the `save` option. */
+  readonly save: SkSave | undefined;
 
   constructor(@Inject(SK_LOGIN_OPTIONS) readonly options: SkLoginModuleOptions<User>) {
     const identity = options.identity ?? (options.mnemonic ? identityFromMnemonic(options.mnemonic) : undefined);
@@ -58,6 +66,20 @@ export class SkLoginService<User = unknown> {
           onState: options.dataRequest.onState,
           ttlMs: options.dataRequest.ttlMs ?? options.ttlMs,
           testMode: options.dataRequest.testMode,
+          describe: options.describe,
+          geo: options.geo,
+          messages: options.messages,
+        })
+      : undefined;
+    this.save = options.save
+      ? new SkSave({
+          identity,
+          site: options.target.site,
+          target: options.target.id,
+          legacyTargets: options.target.legacyTargets,
+          store: options.save.store,
+          onState: options.save.onState,
+          ttlMs: options.save.ttlMs ?? options.ttlMs,
           describe: options.describe,
           geo: options.geo,
           messages: options.messages,
@@ -113,9 +135,50 @@ export class SkLoginService<User = unknown> {
     return this.dataRequest().poll(sid, owner);
   }
 
+  /**
+   * Save request plus the QR as SVG: `records` go to the person of the
+   * session `owner`; `options.address` binds the request to the profile
+   * the person signed in with. Throws `SavePacketError` for records the
+   * app would refuse, and without the `save` option.
+   */
+  async initSave(
+    records: readonly SaveRecord[],
+    owner: string,
+    ctx?: RequestContext,
+    options?: SaveInitOptions,
+  ): Promise<SaveInit & { qrSvg?: string }> {
+    const init = await this.saving().init(records, owner, ctx, options);
+    if (this.options.qr === false) return init;
+    const qrSvg = await QRCode.toString(init.payloadUrl, { type: 'svg', margin: 0, errorCorrectionLevel: 'H' });
+    return { ...init, qrSvg };
+  }
+
+  handleSaveEnvelope(body: string, lang: Lang): Promise<SaveReply> {
+    return this.saving().handleEnvelope(body, lang);
+  }
+
+  pollSave(sid: string, owner: string): Promise<SavePoll> {
+    return this.saving().poll(sid, owner);
+  }
+
+  /** "Hand over" on the page, see `SkSave.approve`. */
+  approveSave(sid: string, owner: string): Promise<void> {
+    return this.saving().approve(sid, owner);
+  }
+
+  /** "Decline" on the page, see `SkSave.decline`. */
+  declineSave(sid: string, owner: string): Promise<void> {
+    return this.saving().decline(sid, owner);
+  }
+
   /** Public information about the service (`GET target`). */
   target(loginUrl: string, requestUrl?: string): TargetInfo {
     return this.login.targetInfo(loginUrl, this.request ? requestUrl : undefined);
+  }
+
+  private saving(): SkSave {
+    if (!this.save) throw new Error('SkLoginModule: saving to the vault is not configured (`save` option)');
+    return this.save;
   }
 
   private dataRequest(): SkDataRequest {

@@ -1,6 +1,9 @@
 // Minimal NestJS app with Secret Keeper sign-in: the module under /api/sk,
 // a page with the widget at /, a cookie session, /me reads it. Signed in,
 // the page also shows a card form with "Fill from Secret Keeper" (§ 4.6).
+// "Save to the vault" (§ 4.8, a draft) hands sample records to the app:
+// signed in, they go to the address of the session at once; not signed in,
+// the page shows the code of the app and asks first.
 //
 //   SK_SERVER_MNEMONIC="word1 … word12" npm run demo
 //
@@ -23,7 +26,7 @@ import 'reflect-metadata';
 
 import { Controller, Get, Module, Query, Req, Res } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
-import { generateMnemonic, identityFromMnemonic, ownerKey, type AccessDecision } from '@paymastech/sk-login-core';
+import { generateMnemonic, identityFromMnemonic, ownerKey, type AccessDecision, type SaveRecord } from '@paymastech/sk-login-core';
 import { SkLoginModule } from '@paymastech/sk-login-nestjs';
 import { RedisSidStore } from '@paymastech/sk-login-redis';
 import { Redis } from 'ioredis';
@@ -52,13 +55,16 @@ if (redis && !process.env.SK_SERVER_MNEMONIC) throw new Error('REDIS_URL is for 
 /** Demo sessions: token to user. */
 const sessions = sessionStore<User>(redis);
 const sessionToken = (req: any) => /(?:^|;\s*)demo_session=([^;]+)/.exec(req.headers.cookie ?? '')?.[1];
+/** A visitor without a sign-in still owns the save requests of the page: a cookie set with the page. */
+const visitorToken = (req: any) => /(?:^|;\s*)demo_visitor=([^;]+)/.exec(req.headers.cookie ?? '')?.[1];
 /** "A request changed", from the replica the app posted to, to the one holding the page's stream. */
 const bus = stateBus(redis);
 
 @Controller()
 class PagesController {
   @Get()
-  index(@Res() res: any) {
+  index(@Req() req: any, @Res() res: any) {
+    if (!visitorToken(req)) res.header('set-cookie', `demo_visitor=${randomBytes(24).toString('base64url')}; Path=/; HttpOnly; SameSite=Lax`);
     res.type('text/html').send(indexHtml);
   }
 
@@ -99,6 +105,50 @@ class PagesController {
 /** The order the card form pays for; the same lines are on the page. */
 const DEMO_ORDER = { title: 'Demo order No. 1024', amount: '100.00 USD' };
 
+const SITE = process.env.SK_SITE ?? 'demo.example';
+
+/**
+ * What the demo hands to the vault, all made up. A known type
+ * (`login-password`, `totp`, `text-note`, `links`) becomes a record of that
+ * kind in the app; the service's own type `<host>:<name>` is stored in the
+ * general form and shown by the captions given here. A real service takes
+ * the values from its own data for the session, never from the page.
+ */
+const SAVE_SAMPLES: Record<string, () => SaveRecord[]> = {
+  password: () => [
+    {
+      type: 'login-password',
+      typeName: 'Password',
+      title: 'Demo account',
+      fields: [
+        { key: 'login', name: 'Login', value: 'demo-user' },
+        { key: 'password', name: 'Password', value: randomBytes(9).toString('base64url'), type: 'secret' },
+      ],
+    },
+  ],
+  'gift-card': () => [
+    {
+      type: `${SITE.split('/')[0]}:gift-card`,
+      typeName: 'Gift card',
+      title: 'Gift card for 30 USD',
+      description: 'Name the code at the checkout. Valid until the end of the year.',
+      fields: [
+        { key: 'number', name: 'Number', value: '4400 1234' },
+        { key: 'code', name: 'Code', value: '7QX9-2MLD', type: 'secret' },
+        { name: 'Terms', value: 'One purchase.\nNot combined with other cards.', type: 'multiline' },
+      ],
+    },
+  ],
+  'recovery-codes': () => [
+    {
+      type: `${SITE.split('/')[0]}:recovery-codes`,
+      typeName: 'Recovery codes',
+      description: 'Each code signs you in once when the second factor is not at hand.',
+      fields: [{ key: 'codes', name: 'Codes', value: Array.from({ length: 6 }, () => randomBytes(5).toString('hex')).join('\n'), type: 'secret' }],
+    },
+  ],
+};
+
 const identity = identityFromMnemonic(process.env.SK_SERVER_MNEMONIC ?? generateMnemonic());
 
 @Module({
@@ -112,7 +162,7 @@ const identity = identityFromMnemonic(process.env.SK_SERVER_MNEMONIC ?? generate
       // SK_SITE is the public site of this service (a host, or host/path for
       // an application below the root of its host): the QR carries it with
       // the server address and the app posts to https://<site>/sk/login.
-      target: { site: process.env.SK_SITE ?? 'demo.example' },
+      target: { site: SITE },
       // The demo lets everyone in: a real service would look up the user by
       // the sk1… address here, check an allowlist or link to an account.
       access: async (address): Promise<AccessDecision<User>> => ({ kind: 'granted', user: { address } }),
@@ -142,6 +192,29 @@ const identity = identityFromMnemonic(process.env.SK_SERVER_MNEMONIC ?? generate
           { name: 'Order', value: DEMO_ORDER.title },
           { name: 'Amount', value: DEMO_ORDER.amount },
         ],
+      },
+      // Saving to the vault (§ 4.8, a draft). The owner of a request is the
+      // page session: the sign-in session or, without one, the visitor cookie.
+      save: {
+        owner: async ({ req }) => {
+          const token = sessionToken(req);
+          if (token && (await sessions.get(token))) return ownerKey(token);
+          const visitor = visitorToken(req);
+          return visitor ? ownerKey(visitor) : undefined;
+        },
+        // Signed in through Secret Keeper: the records go to that address and
+        // to no other, without a question on the page. Not signed in: the
+        // page shows the code of the app with "Hand over" and "Decline".
+        offer: async ({ req }, payload) => {
+          const sample = (payload as { sample?: unknown } | undefined)?.sample;
+          const records = typeof sample === 'string' && Object.hasOwn(SAVE_SAMPLES, sample) ? SAVE_SAMPLES[sample]() : undefined;
+          if (!records) return undefined;
+          const token = sessionToken(req);
+          const user = token ? await sessions.get(token) : undefined;
+          return { records, address: user?.address };
+        },
+        store: redis && new RedisSidStore({ redis, identity }),
+        onState: ({ sid }) => bus.publish(sid),
       },
     }),
   ],

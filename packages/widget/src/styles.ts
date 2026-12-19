@@ -143,6 +143,11 @@ dialog.skl::backdrop { background: rgba(0, 0, 0, 0.54); }
 .skl-field::placeholder { letter-spacing: normal; font-family: var(--skl-font); }
 .skl-field.error { border-color: var(--skl-danger); }
 .skl-field.error::placeholder { color: var(--skl-danger); }
+.skl-save-code { margin: 4px 0 20px; font: 600 2.5rem/1.2 var(--skl-mono); letter-spacing: 0.16em; padding-left: 0.16em; }
+.skl-actions { display: flex; gap: 12px; justify-content: center; }
+.skl-actions .skl-btn { flex: 1 1 0; max-width: 220px; }
+.skl-btn.neutral { background: var(--skl-surface-high); color: var(--skl-text); }
+.skl-btn:disabled { opacity: 0.55; cursor: default; filter: none; }
 .skl-info { display: flex; flex-direction: column; align-items: stretch; padding-top: 8px; }
 .skl-info-icon { display: block; width: 40px; height: 40px; margin: 0 auto; color: var(--skl-primary); }
 .skl-info-icon.danger { color: var(--skl-danger); }

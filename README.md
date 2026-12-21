@@ -259,13 +259,13 @@ in production: the form would be filled with asterisks.
 ## Saving to the vault (draft)
 
 > A draft: protocol § 4.8 is not final and the format may still change.
-> It ships only in the pre-release `0.10.0-beta.1` and needs a Secret
+> It ships only in pre-releases (now `0.10.0-beta.2`) and needs a Secret
 > Keeper build that knows the exchange (a beta; released builds answer
 > that the link is not supported). Do not build production flows on it yet.
 
 ```bash
-R=https://github.com/Paymaster-Technologies/sk-login/releases/download/v0.10.0-beta.1
-npm i $R/paymastech-sk-login-core-0.10.0-beta.1.tgz $R/paymastech-sk-login-nestjs-0.10.0-beta.1.tgz $R/paymastech-sk-login-widget-0.10.0-beta.1.tgz
+R=https://github.com/Paymaster-Technologies/sk-login/releases/download/v0.10.0-beta.2
+npm i $R/paymastech-sk-login-core-0.10.0-beta.2.tgz $R/paymastech-sk-login-nestjs-0.10.0-beta.2.tgz $R/paymastech-sk-login-widget-0.10.0-beta.2.tgz
 ```
 
 The mirror of a data request: the site hands records to the person and

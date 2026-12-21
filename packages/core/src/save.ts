@@ -280,11 +280,20 @@ function checkPassword(values: Map<string, string>, site: string, at: string): v
   }
 }
 
+/** Upper case for latin letters only. `toUpperCase` also turns "ß" into
+ *  "SS", a ligature into two letters, the dotless i and the long s into
+ *  "I" and "S": a secret or an algorithm with such a letter would pass as
+ *  base32 or as SHA1 here, while the app reads it by its own rules and may
+ *  refuse the packet. */
+function asciiUpper(value: string): string {
+  return value.replace(/[a-z]+/g, (letters) => letters.toUpperCase());
+}
+
 function checkTotp(values: Map<string, string>, at: string): void {
   const secret = values.get('secret');
   if (secret === undefined) throw bad(`${at}: a totp needs the field "secret"`);
-  if (!TOTP_SECRET_RE.test(secret.toUpperCase().replace(/[\s=-]/g, ''))) throw bad(`${at}: "secret" is not base32`);
-  const algorithm = (values.get('algorithm') ?? '').trim().toUpperCase().replace(/-/g, '');
+  if (!TOTP_SECRET_RE.test(asciiUpper(secret).replace(/[\s=-]/g, ''))) throw bad(`${at}: "secret" is not base32`);
+  const algorithm = asciiUpper((values.get('algorithm') ?? '').trim()).replace(/-/g, '');
   if (!TOTP_ALGORITHMS.has(algorithm)) throw bad(`${at}: "algorithm" must be SHA1, SHA256 or SHA512`);
   const digits = (values.get('digits') ?? '').trim();
   if (digits !== '' && !TOTP_DIGITS_RE.test(digits)) throw bad(`${at}: "digits" must be 6, 7 or 8`);

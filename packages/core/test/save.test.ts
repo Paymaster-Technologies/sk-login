@@ -42,6 +42,16 @@ interface Vectors {
 }
 const vectors: Vectors = JSON.parse(readFileSync(new URL('./fixtures/save_vectors.json', import.meta.url), 'utf8'));
 
+// Packets at the edges of the rules (secret_keeper: tools/test_vectors/
+// save_edge_packets.json, the same script copies it): places where one rule
+// reads differently in Dart, JavaScript and .NET. `error` is the answer of
+// the app, `node` the refusal of this library where it is stricter.
+interface EdgePackets {
+  site: string;
+  packets: { note: string; site?: string; packet: string; error?: string; node?: string; net?: string }[];
+}
+const edge: EdgePackets = JSON.parse(readFileSync(new URL('./fixtures/save_edge_packets.json', import.meta.url), 'utf8'));
+
 const giftCard: SaveRecord = {
   type: 'demo.example:gift-card',
   typeName: 'Gift card',
@@ -143,20 +153,52 @@ const challenge = async (sid: string, from = app): Promise<string> => {
   return from.open((first as { armored: string }).armored, 'sk-save-challenge', sid).text.trim();
 };
 
+/** The packet is accepted, or refused with exactly this code. */
+function expectAnswer(packet: string, site: string, error: string | undefined): void {
+  const check = () => checkSavePacket(packet, site);
+  if (error === undefined) return expect(check).not.toThrow();
+  try {
+    check();
+  } catch (e) {
+    expect(e).toBeInstanceOf(SavePacketError);
+    expect((e as SavePacketError).code).toBe(error);
+    return;
+  }
+  throw new Error(`expected a refusal ${error}`);
+}
+
+describe('save packet check: packets at the edges of the rules', () => {
+  for (const vector of edge.packets) {
+    const error = vector.node ?? vector.error;
+    it(`${error ?? 'accepts'}: ${vector.note}`, () => expectAnswer(vector.packet, vector.site ?? edge.site, error));
+  }
+
+  // A packet the app refuses must not get a sid here: the person would get a
+  // link and then a refusal in the app. The other way round is allowed.
+  it('this library is stricter than the app only where the app accepts', () => {
+    const stricter = edge.packets.filter((vector) => vector.node !== undefined);
+    expect(stricter.length).toBeGreaterThan(0);
+    for (const vector of stricter) expect(vector.error, vector.note).toBeUndefined();
+  });
+
+  it('a one-time code: only latin letters are upper-cased', () => {
+    const totp = (fields: Record<string, string>): string =>
+      JSON.stringify({
+        v: 1,
+        records: [{ type: 'totp', typeName: 'T', fields: Object.entries({ secret: 'JBSWY3DP', ...fields }).map(([key, value]) => ({ key, name: key, value })) }],
+      });
+    expect(() => checkSavePacket(totp({ secret: 'jbsw y3dp', algorithm: 'sha-256' }), TARGET)).not.toThrow();
+    // toUpperCase would make "SS", "FI", "I" and "S" of these: base32 for this library, not for the app.
+    for (const secret of ['JB\u00dfWY3DP', 'JB\ufb01WY3DP', 'JBSW\u0131Y3D', 'JB\u017fWY3DP']) {
+      expect(() => checkSavePacket(totp({ secret }), TARGET), secret).toThrow(/bad-packet/);
+    }
+    expect(() => checkSavePacket(totp({ algorithm: '\u017fha1' }), TARGET)).toThrow(/bad-packet/);
+  });
+});
+
 describe('save packet check: the protocol vectors', () => {
   for (const vector of vectors.packets) {
-    it(`${vector.error ?? 'accepts'}: ${vector.note}`, () => {
-      const check = () => checkSavePacket(vector.packet, vector.site ?? vectors.site);
-      if (vector.error === undefined) return expect(check).not.toThrow();
-      try {
-        check();
-      } catch (e) {
-        expect(e).toBeInstanceOf(SavePacketError);
-        expect((e as SavePacketError).code).toBe(vector.error);
-        return;
-      }
-      throw new Error(`expected a refusal ${vector.error}`);
-    });
+    it(`${vector.error ?? 'accepts'}: ${vector.note}`, () => expectAnswer(vector.packet, vector.site ?? vectors.site, vector.error));
   }
 
   it('the envelopes of the vectors carry the meta this library writes', () => {

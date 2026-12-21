@@ -767,7 +767,11 @@ Secret Keeper browser extension with `npm run sync-sk-crypto`; the source
 revision is recorded in `SYNCED_FROM`. The packet vectors of saving to
 the vault (`packages/core/test/fixtures/save_vectors.json`) come from the
 Secret Keeper protocol vectors with `npm run sync-save-vectors`: the app's
-parser runs on the same file.
+parser runs on the same file. The same script copies
+`save_edge_packets.json`, packets at the edges of the rules where Dart,
+JavaScript and .NET read one rule differently; the app and the .NET
+library run it too. Where the answers differ this library is stricter
+than the app, never the other way round.
 
 ## License
 

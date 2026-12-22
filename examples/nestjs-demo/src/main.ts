@@ -27,7 +27,7 @@
 
 import 'reflect-metadata';
 
-import { Body, Controller, Get, Module, Post, Query, Req, Res } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Module, Post, Query, Req, Res } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import {
   generateMnemonic,
@@ -105,6 +105,7 @@ class PagesController {
    * secret: the answer follows from the five values alone.
    */
   @Post('api/verify')
+  @HttpCode(200)
   verify(@Body() body: unknown, @Res() res: any) {
     const given = (body ?? {}) as Record<string, unknown>;
     const names = ['site', 'address', 'document', 'publicKey', 'signature'] as const;

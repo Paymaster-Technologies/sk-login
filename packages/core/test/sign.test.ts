@@ -44,6 +44,7 @@ interface Signed {
   n?: number;
   site: string;
   address: string;
+  sid: string;
   document: string;
   message_hex: string;
   public_key_hex: string;
@@ -132,7 +133,7 @@ class FakeApp {
     const entry = {
       address: this.keys.address,
       publicKey: base64url(this.keys.ed25519Public),
-      signature: base64url(signDocument(this.keys, TARGET, document)),
+      signature: base64url(signDocument(this.keys, TARGET, sid, document)),
     };
     return this.reply(sid, JSON.stringify({ v: 1, signatures: change(entry) }));
   }
@@ -214,6 +215,7 @@ const verifyVector = (v: Signed) =>
   verifyDocumentSignature({
     site: v.site,
     address: v.address,
+    sid: v.sid,
     document: v.document,
     publicKey: fromHex(v.public_key_hex),
     signature: fromHex(v.signature_hex),
@@ -226,13 +228,14 @@ describe('document signature: the protocol vectors', () => {
 
   for (const v of vectors.signatures) {
     it(`verifies: ${v.note}`, () => {
-      expect(hex(signMessage(v.site, v.address, v.document))).toBe(v.message_hex);
+      expect(hex(signMessage(v.site, v.address, v.sid, v.document))).toBe(v.message_hex);
       expect(verifyVector(v)).toBe(true);
       // The same check on the strings a service keeps.
       expect(
         verifyDocumentSignature({
           site: v.site,
           address: v.address,
+          sid: v.sid,
           document: v.document,
           publicKey: base64url(fromHex(v.public_key_hex)),
           signature: base64url(fromHex(v.signature_hex)),
@@ -247,7 +250,7 @@ describe('document signature: the protocol vectors', () => {
 
   it('what is not a key or a signature is false, never an exception', () => {
     const v = vectors.signatures[0];
-    const given = { site: v.site, address: v.address, document: v.document };
+    const given = { site: v.site, address: v.address, sid: v.sid, document: v.document };
     const key = base64url(fromHex(v.public_key_hex));
     const signature = base64url(fromHex(v.signature_hex));
     expect(verifyDocumentSignature({ ...given, publicKey: key, signature })).toBe(true);
@@ -256,6 +259,25 @@ describe('document signature: the protocol vectors', () => {
     expect(verifyDocumentSignature({ ...given, publicKey: `${key}=`, signature })).toBe(false);
     expect(verifyDocumentSignature({ ...given, publicKey: key, signature: signature.slice(2) })).toBe(false);
     expect(verifyDocumentSignature({ ...given, site: 'other.example', publicKey: key, signature })).toBe(false);
+    expect(verifyDocumentSignature({ ...given, sid: 'another-request', publicKey: key, signature })).toBe(false);
+  });
+
+  it('the sid is under the signature: the same document in another request is another signature', () => {
+    const [first] = vectors.signatures;
+    const again = vectors.signatures.filter((v) => v.document === first.document && v.site === first.site && v.address === first.address && v.sid !== first.sid);
+    expect(again).toHaveLength(1);
+    expect(again[0].signature_hex).not.toBe(first.signature_hex);
+  });
+
+  it('a line feed before the document is refused: the same bytes must not read as another request', () => {
+    const shifted = vectors.forged.filter((v) => `${v.site}${v.address}${v.sid}`.includes('\n'));
+    expect(shifted.length).toBeGreaterThanOrEqual(2);
+    for (const v of shifted) {
+      // Without the rule these would stand: the signature is a real one.
+      expect(vectors.signatures.some((real) => real.signature_hex === v.signature_hex)).toBe(true);
+      expect(verifyVector(v)).toBe(false);
+    }
+    expect(() => signMessage('demo.example', 'sk1x', 'sid\n{', '{}')).toThrow();
   });
 
   it('derived addresses come out as in the vectors', () => {
@@ -331,15 +353,16 @@ describe('sign flow', () => {
     const signed = {
       site: TARGET,
       address: app.keys.address,
+      sid,
       document,
       publicKey: base64url(app.keys.ed25519Public),
-      signature: base64url(signDocument(app.keys, TARGET, document)),
+      signature: base64url(signDocument(app.keys, TARGET, sid, document)),
     };
-    expect(reply).toEqual({ kind: 'signed', sid, owner, ...signed });
-    expect(stored).toEqual([{ sid, owner, ...signed }]);
+    expect(reply).toEqual({ kind: 'signed', owner, ...signed });
+    expect(stored).toEqual([{ owner, ...signed }]);
     const poll = await sk.poll(sid, owner);
     expect(poll).toEqual({ state: 'signed', ...signed });
-    // Anyone with these five values repeats the check.
+    // Anyone with these six values repeats the check.
     expect(verifyDocumentSignature(poll as typeof signed)).toBe(true);
     expect((await sk.poll(sid, stranger)).state).toBe('expired');
 
@@ -418,12 +441,16 @@ describe('sign flow: a reply without a signature that stands', () => {
   const other = () => deriveIdentityKeys(generateMnemonic());
   const cases: [string, (document: string, sid: string) => string][] = [
     ['a signature over another document', (document, sid) => app.sign(sid, `${document} `)],
-    ['a signature for another site', (document, sid) => app.sign(sid, document, (e) => [{ ...e, signature: base64url(signDocument(app.keys, 'other.example', document)) }])],
+    ['a signature for another site', (document, sid) => app.sign(sid, document, (e) => [{ ...e, signature: base64url(signDocument(app.keys, 'other.example', sid, document)) }])],
+    [
+      'a signature given in another request',
+      (document, sid) => app.sign(sid, document, (e) => [{ ...e, signature: base64url(signDocument(app.keys, TARGET, 'another-request', document)) }]),
+    ],
     [
       "another profile's signature under the sender's address",
       (document, sid) => {
         const keys = other();
-        return app.sign(sid, document, (e) => [{ ...e, publicKey: base64url(keys.ed25519Public), signature: base64url(signDocument(keys, TARGET, document)) }]);
+        return app.sign(sid, document, (e) => [{ ...e, publicKey: base64url(keys.ed25519Public), signature: base64url(signDocument(keys, TARGET, sid, document)) }]);
       },
     ],
     [
@@ -431,7 +458,7 @@ describe('sign flow: a reply without a signature that stands', () => {
       (document, sid) => {
         const keys = other();
         return app.sign(sid, document, () => [
-          { address: keys.address, publicKey: base64url(keys.ed25519Public), signature: base64url(signDocument(keys, TARGET, document)) },
+          { address: keys.address, publicKey: base64url(keys.ed25519Public), signature: base64url(signDocument(keys, TARGET, sid, document)) },
         ]);
       },
     ],
@@ -491,6 +518,183 @@ describe('sign flow: the service stores the signature before the app hears "sign
     const document = await takeOrder(sid);
     await expect(sk.handleEnvelope(app.sign(sid, document))).rejects.toThrow('database is down');
     expect((await sk.poll(sid, owner)).state).toBe('delivered');
+  });
+});
+
+describe('sign flow: a signature belongs to one request', () => {
+  it('the same document signed twice gives two signatures, and one does not pass for the other', async () => {
+    const first = await sk.init(transfer, owner);
+    const second = await sk.init(transfer, owner);
+    expect(second.document).toBe(first.document);
+    const document = await takeOrder(first.sid);
+    await takeOrder(second.sid);
+    expect((await sk.handleEnvelope(app.sign(first.sid, document))).kind).toBe('signed');
+
+    // The signature of the first request sent as the answer to the second one.
+    const replayed = app.reply(
+      second.sid,
+      JSON.stringify({
+        v: 1,
+        signatures: [{ address: app.keys.address, publicKey: stored[0].publicKey, signature: stored[0].signature }],
+      }),
+    );
+    await failsWith(() => sk.handleEnvelope(replayed), 400, 'bad-signature');
+    expect(stored).toHaveLength(1);
+    expect(await sk.poll(second.sid, owner)).toEqual({ state: 'rejected' });
+
+    // A signature of its own for the same text: a different one.
+    const third = await sk.init(transfer, owner);
+    await takeOrder(third.sid);
+    expect((await sk.handleEnvelope(app.sign(third.sid, document))).kind).toBe('signed');
+    expect(stored).toHaveLength(2);
+    expect(stored[1].document).toBe(stored[0].document);
+    expect(stored[1].signature).not.toBe(stored[0].signature);
+    expect(verifyDocumentSignature({ ...stored[0], sid: third.sid })).toBe(false);
+  });
+});
+
+describe('sign flow: the page closes the request', () => {
+  it('before the app came: the link is dead', async () => {
+    const { sid } = await sk.init(transfer, owner);
+    await sk.decline(sid, owner);
+    expect(await sk.poll(sid, owner)).toEqual({ state: 'declined' });
+    await failsWith(() => sk.handleEnvelope(app.request(sid)), 409, 'in-progress');
+    expect(events.map((e) => e.state)).toEqual(['declined']);
+  });
+
+  it('after the code: the app gets `declined` instead of the document', async () => {
+    const { sid } = await sk.init(transfer, owner);
+    const first = await sk.handleEnvelope(app.request(sid));
+    const code = app.open((first as { armored: string }).armored, 'sk-sign-challenge', sid).text.trim();
+    await sk.decline(sid, owner);
+    const refusal = await failsWith(() => sk.handleEnvelope(app.claim(sid, code), 'en'), 403, 'declined');
+    expect(refusal.message).toBe(sk.messages.en.signDeclined);
+  });
+
+  it('while the person reads the document: the signature is not accepted', async () => {
+    const other = new FakeApp(deriveIdentityKeys(generateMnemonic()), server.address);
+    const { sid } = await sk.init(transfer, owner);
+    const document = await takeOrder(sid);
+    await sk.decline(sid, owner);
+    const refusal = await failsWith(() => sk.handleEnvelope(app.sign(sid, document), 'ru'), 403, 'declined');
+    expect(refusal.message).toBe(sk.messages.ru.signDeclined);
+    expect(stored).toEqual([]);
+    expect(await sk.poll(sid, owner)).toEqual({ state: 'declined' });
+    // The app's own cancel after that has nothing to cancel; a stranger learns nothing.
+    await failsWith(() => sk.handleEnvelope(app.cancel(sid)), 403, 'declined');
+    await failsWith(() => sk.handleEnvelope(other.sign(sid, document)), 409, 'in-progress');
+    expect(events.map((e) => e.state)).toEqual(['challenged', 'delivered', 'declined']);
+  });
+
+  it('only the session that opened the request, only while it is open', async () => {
+    const { sid } = await sk.init(transfer, owner);
+    await failsWith(() => sk.decline(sid, stranger), 404, 'sid-expired');
+    await failsWith(() => sk.decline('no-such-sid', owner), 404, 'sid-expired');
+    expect((await sk.poll(sid, owner)).state).toBe('new');
+
+    const document = await takeOrder(sid);
+    expect((await sk.handleEnvelope(app.sign(sid, document))).kind).toBe('signed');
+    // Signed stays signed: closing the popup after that changes nothing.
+    await failsWith(() => sk.decline(sid, owner), 409, 'in-progress');
+    expect((await sk.poll(sid, owner)).state).toBe('signed');
+
+    const cancelled = await sk.init(transfer, owner);
+    await takeOrder(cancelled.sid);
+    await sk.handleEnvelope(app.cancel(cancelled.sid));
+    await failsWith(() => sk.decline(cancelled.sid, owner), 409, 'in-progress');
+    await sk.decline((await sk.init(transfer, owner)).sid, owner);
+  });
+});
+
+describe('sign flow: `onSigned` runs once per request', () => {
+  /** A service whose `onSigned` waits until the test lets it go. */
+  const slowService = (store = new MemorySidStore<SignPending>(clock)) => {
+    let release!: () => void;
+    let fail!: (error: unknown) => void;
+    const gate = new Promise<void>((resolve, reject) => {
+      release = resolve;
+      fail = reject;
+    });
+    let entered!: () => void;
+    const running = new Promise<void>((resolve) => (entered = resolve));
+    const service = new SkSign({
+      identity: server,
+      site: TARGET,
+      now: clock,
+      store,
+      onState: (e) => void events.push(e),
+      onSigned: async (s) => {
+        stored.push(s);
+        entered();
+        await gate;
+      },
+    });
+    return { service, store, release, fail, running };
+  };
+
+  it('two copies of the envelope at once: one is accepted, the other refused', async () => {
+    const { service, release, running } = slowService();
+    sk = service;
+    const { sid } = await sk.init(transfer, owner);
+    const document = await takeOrder(sid);
+    const envelope = app.sign(sid, document);
+    const first = sk.handleEnvelope(envelope);
+    await running;
+    await failsWith(() => sk.handleEnvelope(envelope), 409, 'in-progress');
+    // The page still sees a request the person is reading.
+    expect((await sk.poll(sid, owner)).state).toBe('delivered');
+    release();
+    expect((await first).kind).toBe('signed');
+    expect(stored).toHaveLength(1);
+    expect((await sk.poll(sid, owner)).state).toBe('signed');
+    await failsWith(() => sk.handleEnvelope(envelope), 409, 'in-progress');
+    expect(stored).toHaveLength(1);
+    expect(events.map((e) => e.state)).toEqual(['challenged', 'delivered', 'signed']);
+  });
+
+  it('two replicas on one store: the service is called by one of them', async () => {
+    const shared = new MemorySidStore<SignPending>(clock);
+    const a = slowService(shared);
+    const b = slowService(shared);
+    const { sid } = await a.service.init(transfer, owner);
+    sk = a.service;
+    const document = await takeOrder(sid);
+    const envelope = app.sign(sid, document);
+    const first = a.service.handleEnvelope(envelope);
+    await a.running;
+    await failsWith(() => b.service.handleEnvelope(envelope), 409, 'in-progress');
+    a.release();
+    expect((await first).kind).toBe('signed');
+    expect(stored).toHaveLength(1);
+    expect((await b.service.poll(sid, owner)).state).toBe('signed');
+  });
+
+  it('neither the page nor the app closes a request whose signature is being stored', async () => {
+    const { service, release, running } = slowService();
+    sk = service;
+    const { sid } = await sk.init(transfer, owner);
+    const document = await takeOrder(sid);
+    const first = sk.handleEnvelope(app.sign(sid, document));
+    await running;
+    await failsWith(() => sk.decline(sid, owner), 409, 'in-progress');
+    await failsWith(() => sk.handleEnvelope(app.cancel(sid)), 409, 'in-progress');
+    release();
+    expect((await first).kind).toBe('signed');
+    expect((await sk.poll(sid, owner)).state).toBe('signed');
+  });
+
+  it('the service failed: the request is open again and can be declined', async () => {
+    const { service, fail, running } = slowService();
+    sk = service;
+    const { sid } = await sk.init(transfer, owner);
+    const document = await takeOrder(sid);
+    const first = sk.handleEnvelope(app.sign(sid, document));
+    await running;
+    fail(new Error('database is down'));
+    await expect(first).rejects.toThrow('database is down');
+    expect((await sk.poll(sid, owner)).state).toBe('delivered');
+    await sk.decline(sid, owner);
+    expect((await sk.poll(sid, owner)).state).toBe('declined');
   });
 });
 
@@ -575,8 +779,9 @@ describe('sign flow with the envelopes of the app itself', () => {
     expect(stored).toEqual([{ sid: sign.sid, owner, site: sign.site, address: sign.app_address, document: sign.document, publicKey: given.publicKey, signature: given.signature }]);
     expect(given.publicKey).toBe(base64url(appKeys.ed25519Public));
     expect(verifyDocumentSignature(stored[0])).toBe(true);
-    // The same signature does not stand for another site or document.
+    // The same signature does not stand for another site, request or document.
     expect(verifyDocumentSignature({ ...stored[0], site: TARGET })).toBe(false);
+    expect(verifyDocumentSignature({ ...stored[0], sid: 'another-request' })).toBe(false);
     expect(verifyDocumentSignature({ ...stored[0], document: `${sign.document} ` })).toBe(false);
   });
 

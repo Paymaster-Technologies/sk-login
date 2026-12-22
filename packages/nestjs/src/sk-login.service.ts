@@ -217,10 +217,16 @@ export class SkLoginService<User = unknown> {
     return this.signing().handleEnvelope(body, lang);
   }
 
-  /** The state for the page; a signed request carries the document, the
-   *  address, the key and the signature. */
+  /** The state for the page; a signed request carries the six values a
+   *  check needs: the site, the address, the sid, the document, the key
+   *  and the signature. */
   pollSign(sid: string, owner: string): Promise<SignPoll> {
     return this.signing().poll(sid, owner);
+  }
+
+  /** The page closed the request before a signature arrived, see `SkSign.decline`. */
+  declineSign(sid: string, owner: string): Promise<void> {
+    return this.signing().decline(sid, owner);
   }
 
   /** Public information about the service (`GET target`). */

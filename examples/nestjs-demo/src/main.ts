@@ -6,7 +6,7 @@
 // the page shows the code of the app and asks first.
 // "Sign a document" (§ 4.9, a draft) gives a sample order to the app, the
 // server checks the signature and the page shows what a later check needs;
-// /api/verify repeats the check for any five values, without the app.
+// /api/verify repeats the check for any six values, without the app.
 //
 //   SK_SERVER_MNEMONIC="word1 … word12" npm run demo
 //
@@ -100,20 +100,20 @@ class PagesController {
   }
 
   /**
-   * The check anyone can repeat: the site, the signer's address, the
-   * document text, the public key and the signature. No session and no
-   * secret: the answer follows from the five values alone.
+   * The check anyone can repeat: the site, the signer's address, the sid
+   * of the request, the document text, the public key and the signature.
+   * No session and no secret: the answer follows from the six values alone.
    */
   @Post('api/verify')
   @HttpCode(200)
   verify(@Body() body: unknown, @Res() res: any) {
     const given = (body ?? {}) as Record<string, unknown>;
-    const names = ['site', 'address', 'document', 'publicKey', 'signature'] as const;
+    const names = ['site', 'address', 'sid', 'document', 'publicKey', 'signature'] as const;
     if (!names.every((name) => typeof given[name] === 'string')) {
       return res.status(400).type('application/json').send(JSON.stringify({ error: 'bad-json' }));
     }
-    const [site, address, document, publicKey, signature] = names.map((name) => given[name] as string);
-    const valid = verifyDocumentSignature({ site, address, document, publicKey, signature });
+    const [site, address, sid, document, publicKey, signature] = names.map((name) => given[name] as string);
+    const valid = verifyDocumentSignature({ site, address, sid, document, publicKey, signature });
     res.type('application/json').send(JSON.stringify({ valid }));
   }
 

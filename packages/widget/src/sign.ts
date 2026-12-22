@@ -12,10 +12,11 @@
 // The page does not take part in the signature: the document goes to the
 // app from the server, the signature comes back to the server, which checks
 // it and stores it. The widget gets the state and, once signed, what a
-// later check needs. Closing the popup does not cancel the request: it
-// lives until its deadline, and a person who has the document open in the
-// app can still sign it. `transport` replaces the built-in fetch calls,
-// its `subscribe` replaces polling with a push channel.
+// later check needs. Closing the popup before the signature arrives
+// declines the request on the server: a person who has the document open
+// in the app then gets a refusal instead of signing for a page nobody
+// looks at. `transport` replaces the built-in fetch calls, its `subscribe`
+// replaces polling with a push channel.
 
 import {
   DONE_ICON,
@@ -83,13 +84,15 @@ export interface SignInitResponse extends QrInit {
   payloadUrl: string;
 }
 
-/** A signature under a document: the five values a check needs
+/** A signature under a document: the six values a check needs
  *  (`verifyDocumentSignature` of the core package). */
 export interface SkSigned {
   /** The site the signature was given to. */
   site: string;
   /** sk1… address of the signer. */
   address: string;
+  /** The request the signature was given in. */
+  sid: string;
   /** The document text exactly as it was signed. */
   document: string;
   /** Ed25519 public key of the signer, base64url. */
@@ -103,31 +106,33 @@ export type SignStatusResponse =
   | { state: 'new' | 'challenged'; expiresInMs?: number }
   | { state: 'delivered'; sender: string; expiresInMs?: number }
   | ({ state: 'signed' } & SkSigned)
-  | { state: 'cancelled' | 'rejected' | 'expired' };
+  | { state: 'cancelled' | 'rejected' | 'declined' | 'expired' };
 
 /**
  * How the widget talks to the server. The default one calls the module's
  * routes under `apiBase`. A rejected promise from `init` is shown as
  * "could not reach the site"; from `status` it is ignored and the next
- * poll retries. `SkUnauthorizedError` from either ends the request.
+ * poll retries; from `decline` it is ignored (the popup is already
+ * closed). `SkUnauthorizedError` from `init` or `status` ends the request.
  */
 export interface SkSignTransport {
   /** A new sign request; `payload` is what the page passed to `open` (which document the person asked for). */
   init(payload?: unknown): Promise<SignInitResponse>;
   status(sid: string): Promise<SignStatusResponse>;
+  /** The popup closed before the signature arrived: the request is over, the app gets a refusal. */
+  decline(sid: string): Promise<void>;
   /** A push channel instead of polling; neither the document nor the code travel over it. See `Subscribe`. */
   subscribe?: Subscribe;
 }
 
-/** The module's routes under `apiBase` (`sign/init`, `sign/status`). */
+/** The module's routes under `apiBase` (`sign/init`, `sign/status`, `sign/decline`). */
 export function httpSignTransport(apiBase: string, fetchOpts: (init?: RequestInit) => RequestInit = plainFetchOpts): SkSignTransport {
   const api = apiBase.replace(/\/$/, '');
+  const post = (route: string, body: unknown) =>
+    fetch(`${api}/${route}`, fetchOpts({ method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body ?? {}) }));
   return {
     async init(payload) {
-      const r = await fetch(
-        `${api}/sign/init`,
-        fetchOpts({ method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload ?? {}) }),
-      );
+      const r = await post('sign/init', payload);
       if (r.status === 401) throw new SkUnauthorizedError();
       if (!r.ok) throw new Error(String(r.status));
       return (await r.json()) as SignInitResponse;
@@ -136,6 +141,10 @@ export function httpSignTransport(apiBase: string, fetchOpts: (init?: RequestIni
       const r = await fetch(`${api}/sign/status?sid=${encodeURIComponent(sid)}`, fetchOpts());
       if (r.status === 401) throw new SkUnauthorizedError();
       return (await r.json()) as SignStatusResponse;
+    },
+    async decline(sid) {
+      const r = await post('sign/decline', { sid });
+      if (!r.ok) throw new Error(String(r.status));
     },
   };
 }
@@ -157,6 +166,7 @@ export interface SkSignWidgetOptions extends SheetOptions {
 export interface SkSignWidget {
   /** Open the popup; `payload` goes to the server's `sign/init` (which document the person asked for). */
   open(payload?: unknown): void;
+  /** As the close button: a request that has no signature yet is declined on the server. */
   close(): void;
   destroy(): void;
   /** The dialog, or the inline root when `container` is set. */
@@ -181,10 +191,12 @@ export function mountSkSign(options: SkSignWidgetOptions = {}): SkSignWidget {
   const transport = options.transport ?? httpSignTransport(sheet.api, sheet.fetchOpts);
 
   let payload: unknown;
+  /** The request the server may still be told to decline; empty once it ended. */
   let sid = '';
   let generation = 0;
 
   const unauthorized = () => {
+    sid = '';
     sheet.stop();
     sheet.close();
     if (options.onUnauthorized) options.onUnauthorized();
@@ -206,6 +218,7 @@ export function mountSkSign(options: SkSignWidgetOptions = {}): SkSignWidget {
       if (!sheet.watching() || mine !== generation) return;
       switch (poll.state) {
         case 'signed': {
+          sid = '';
           sheet.stop();
           sheet.reopen('signed');
           const { state: _state, ...signed } = poll;
@@ -213,16 +226,25 @@ export function mountSkSign(options: SkSignWidgetOptions = {}): SkSignWidget {
           return;
         }
         case 'cancelled':
+          sid = '';
           sheet.stop();
           sheet.reopen('cancelled');
           options.onCancelled?.();
           return;
         case 'rejected':
+          sid = '';
           sheet.stop();
           sheet.reopen('rejected');
           options.onRejected?.();
           return;
+        case 'declined':
+          // Declined from another tab of the same session.
+          sid = '';
+          sheet.stop();
+          sheet.close();
+          return;
         case 'expired':
+          sid = '';
           return sheet.expire();
         case 'delivered':
         case 'challenged':
@@ -240,10 +262,15 @@ export function mountSkSign(options: SkSignWidgetOptions = {}): SkSignWidget {
   const start = async () => {
     sheet.stop();
     const mine = ++generation;
+    sid = '';
     sheet.loading();
     try {
       const init = await transport.init(payload);
-      if (mine !== generation || !sheet.isOpen()) return;
+      if (mine !== generation || !sheet.isOpen()) {
+        // The popup closed while the request was being opened: do not leave the document waiting for a signature.
+        void transport.decline(init.sid).catch(() => {});
+        return;
+      }
       sid = init.sid;
       options.onDocument?.(init.document);
       sheet.showQr(init);
@@ -255,8 +282,14 @@ export function mountSkSign(options: SkSignWidgetOptions = {}): SkSignWidget {
     }
   };
   sheet.onRefresh(start);
+  // The person closed the popup: a request without a signature is declined,
+  // so an app that has the document open gets a refusal instead of signing
+  // for a page nobody looks at. The popup does not wait for the answer; a
+  // signature that reached the server first stands (the decline is refused).
   sheet.onBeforeClose(() => {
     generation++;
+    if (sid) void transport.decline(sid).catch(() => {});
+    sid = '';
   });
   sheet.el('signed-done').addEventListener('click', () => sheet.done());
 

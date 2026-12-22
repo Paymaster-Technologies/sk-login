@@ -11,7 +11,7 @@ the page shows the code of the app with "Hand over" and "Decline".
 "Sign a document" (protocol § 4.9, a draft) gives a made-up order to the
 app; the page then shows the site, the address, the document, the public
 key and the signature, and `POST /api/verify` repeats the check for any
-five values, with no session and without the app.
+six values, with no session and without the app.
 
 The page does not poll: `onState` of the module feeds a Server-Sent Events
 stream (`GET /api/sk-events?sid=…`) and the widget asks `status` on its

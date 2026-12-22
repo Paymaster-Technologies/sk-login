@@ -25,6 +25,10 @@ export interface Messages {
   /** Signing a document (§ 4.9): the app's reply held no signature that
    *  stands over the document. The app shows this text as the reason. */
   signRejected: string;
+  /** Signing a document (§ 4.9): the page closed the request while the
+   *  document was open in the app. The app has its own text for this
+   *  refusal. */
+  signDeclined: string;
   /** Request context (challenge v2). */
   from: string;
   ip: string;
@@ -40,6 +44,7 @@ export const defaultMessages: Record<Lang, Messages> = {
     saveDeclined: 'Передачу отклонили на странице сайта.',
     signOtherProfile: 'Этот документ сайт даёт на подпись другому профилю Secret Keeper: тому, с которым выполнен вход на сайте.',
     signRejected: 'Подпись не прошла проверку. Документ не подписан.',
+    signDeclined: 'Запрос на подпись закрыли на странице сайта. Документ не подписан.',
     from: 'Откуда',
     ip: 'IP-адрес',
     browser: 'Браузер',
@@ -52,6 +57,7 @@ export const defaultMessages: Record<Lang, Messages> = {
     saveDeclined: 'The transfer was declined on the page of the site.',
     signOtherProfile: 'The site gives this document to another Secret Keeper profile to sign: the one signed in on the site.',
     signRejected: 'The signature did not pass the check. The document is not signed.',
+    signDeclined: 'The signing request was closed on the page of the site. The document is not signed.',
     from: 'Location',
     ip: 'IP address',
     browser: 'Browser',

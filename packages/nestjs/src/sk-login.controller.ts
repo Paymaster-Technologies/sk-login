@@ -59,7 +59,9 @@ interface Reply {
  *   POST sign/init      {…} from a page with a session, passed to `sign.offer`: sid, document, bound,
  *                       payloadUrl, schemeUrl, ttlMs, qrSvg
  *   GET  sign/status?sid=     poll by the owner: {state[, sender]} | {state:'signed', site, address,
- *                       document, publicKey, signature}
+ *                       sid, document, publicKey, signature}
+ *   POST sign/decline   {sid} by the owner, the page closed the request before a signature
+ *                       arrived: 204 | 4xx {error}
  *   POST login, data    aliases of sk/login and sk/request from the time the endpoints were
  *                       per-service entries in the app; older app builds still post here
  *
@@ -253,10 +255,21 @@ export function createSkLoginController(prefix: string): Type<unknown> {
     }
 
     /** The person's answer on the page: "Hand over" or "Decline". */
-    private async saveAnswer(payload: unknown, req: any, res: Reply, answer: (sid: string, owner: string) => Promise<void>) {
+    private saveAnswer(payload: unknown, req: any, res: Reply, answer: (sid: string, owner: string) => Promise<void>) {
       const save = this.options.save;
       if (!save) return saveNotConfigured(res);
-      const owner = await save.owner({ req, res });
+      return this.ownerAnswer(save, payload, req, res, answer);
+    }
+
+    /** A step the page takes on its own request (`{sid}` in the body): only the session that opened it. */
+    private async ownerAnswer(
+      flow: { owner: (http: { req: any; res: any }) => string | undefined | Promise<string | undefined> },
+      payload: unknown,
+      req: any,
+      res: Reply,
+      answer: (sid: string, owner: string) => Promise<void>,
+    ) {
+      const owner = await flow.owner({ req, res });
       if (!owner) return json(res, 401, { error: 'unauthorized' });
       const sid = (payload as { sid?: unknown } | undefined)?.sid;
       if (typeof sid !== 'string') return json(res, 400, { error: 'bad-json' });
@@ -326,6 +339,13 @@ export function createSkLoginController(prefix: string): Type<unknown> {
       const owner = await sign.owner({ req, res });
       if (!owner) return json(res, 401, { error: 'unauthorized' });
       json(res, 200, await this.sk.pollSign(sid ?? '', owner));
+    }
+
+    @Post(p('sign/decline'))
+    signDecline(@Body() payload: unknown, @Req() req: any, @Res() res: Reply) {
+      const sign = this.options.sign;
+      if (!sign) return signNotConfigured(res);
+      return this.ownerAnswer(sign, payload, req, res, (sid, owner) => this.sk.declineSign(sid, owner));
     }
 
     @Post(SK_SIGN_ENDPOINT)

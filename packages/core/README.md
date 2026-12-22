@@ -107,8 +107,8 @@ import { SkSign, SignDocumentError, verifyDocumentSignature, ownerKey } from '@p
 const sign = new SkSign({
   identity,
   site: 'example.com',
-  // the signature is checked; store it before the app hears "signed"
-  onSigned: async ({ sid, address, document, publicKey, signature }) => { await signatures.put(sid, { address, document, publicKey, signature }); },
+  // the signature is checked; store it before the app hears "signed" (called once per request)
+  onSigned: async ({ site, address, sid, document, publicKey, signature }) => { await signatures.put(sid, { site, address, sid, document, publicKey, signature }); },
 });
 
 // POST sign/init (browser): the document comes from your own data for the session.
@@ -119,15 +119,20 @@ const init = await sign.init(document, ownerKey(sessionToken), ctx, { address: u
 const r = await sign.handleEnvelope(bodyText, lang);
 // 'challenge' | 'order' -> reply with r.armored as text/plain; 'signed' | 'cancelled' -> 204; LoginError 'bad-signature' -> 400
 
-// GET sign/status (browser): { state } | { state: 'delivered', sender } | { state: 'signed', site, address, document, publicKey, signature }
+// 'declined' (403) is what the app gets after the page closed the request
+
+// GET sign/status (browser): { state } | { state: 'delivered', sender } | { state: 'signed', site, address, sid, document, publicKey, signature }
 const poll = await sign.poll(sid, ownerKey(sessionToken));
 
+// POST sign/decline (browser): the popup was closed before the signature
+await sign.decline(sid, ownerKey(sessionToken));
+
 // anywhere, later: no secret and no network
-const stands = verifyDocumentSignature({ site, address, document, publicKey, signature });
+const stands = verifyDocumentSignature({ site, address, sid, document, publicKey, signature });
 ```
 
 The signature is made over the document text as the app received it,
-bound to the site and the address. See "Signing a document (draft)" in
+bound to the site, the address and the request (`sid`). See "Signing a document (draft)" in
 the repository README for what it proves and what it does not.
 
 Several replicas need a shared request store: `store` of every class takes

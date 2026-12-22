@@ -22,7 +22,7 @@ Works against the routes mounted by
 or any adapter on top of `@paymastech/sk-login-core` (`init`, `status`,
 `code` for the sign-in; `request/init`, `request/status` for data requests;
 `save/init`, `save/status`, `save/approve`, `save/decline` for saving;
-`sign/init`, `sign/status` for signing).
+`sign/init`, `sign/status`, `sign/decline` for signing).
 
 ## Setup
 
@@ -85,7 +85,7 @@ const sign = mountSkSign({
   apiBase: '/api/sk',
   lang: 'en',
   onDocument: (text) => { preview.textContent = text; },   // the text the app is about to show
-  onSigned: ({ site, address, document, publicKey, signature }) => { note.textContent = `Signed by ${address}`; },
+  onSigned: ({ site, address, sid, document, publicKey, signature }) => { note.textContent = `Signed by ${address}`; },
 });
 button.onclick = () => sign.open({ order: 'o-17' });   // the argument goes to the server's sign/init as the JSON body
 ```
@@ -158,17 +158,21 @@ is unknown: the app's report may have been lost.
 | --- | --- | --- |
 | `texts` | | override any strings (`Partial<SignTexts>`) |
 | `onDocument(document)` | | the server issued a request: the document text that will be signed, as `sign/init` returned it |
-| `onSigned({ site, address, document, publicKey, signature })` | | the server checked the signature: the five values a later check needs; the popup shows "signed" with "Done" |
+| `onSigned({ site, address, sid, document, publicKey, signature })` | | the server checked the signature: the six values a later check needs; the popup shows "signed" with "Done" |
 | `onRejected()` | | the app sent a signature that does not stand (a final view) |
 | `onCancelled()` | | the person declined in the app (a final view) |
 | `onUnauthorized()` | reload | the page session is gone (`sign/init` or `sign/status` answered 401) |
-| `transport` | the module's routes under `apiBase` | own server calls: `init(payload?)`, `status(sid)`, `subscribe?(sid, onSignal)`; `httpSignTransport(apiBase, fetchOpts?)` is the default one |
+| `transport` | the module's routes under `apiBase` | own server calls: `init(payload?)`, `status(sid)`, `decline(sid)`, `subscribe?(sid, onSignal)`; `httpSignTransport(apiBase, fetchOpts?)` is the default one |
 
 It returns `{ open(payload?), close(), destroy(), element }`. The popup
 never shows a code: the app asks the person on its own screen, with the
-document in front of them. Closing the popup does not cancel the request
-on the server, the person may already be reading the document in the app.
-While they read, the popup waits as long as the server does (five minutes
+document in front of them. Closing the popup before the signature
+declines the request on the server (`transport.decline`, not awaited):
+an app that has the document gets a refusal in reply to its signature and
+tells the person that the document is not signed. A signature that
+reached the server before the decline stands, and `onSigned` of the
+popup is not called for it: a page that acts on signatures reads them
+from its server. While they read, the popup waits as long as the server does (five minutes
 by default); when that time runs out the final view says that the
 document is not signed.
 

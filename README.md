@@ -259,13 +259,13 @@ in production: the form would be filled with asterisks.
 ## Saving to the vault (draft)
 
 > A draft: protocol § 4.8 is not final and the format may still change.
-> It ships only in pre-releases (now `0.11.0-beta.1`) and needs a Secret
+> It ships only in pre-releases (now `0.11.0-beta.2`) and needs a Secret
 > Keeper build that knows the exchange (a beta; released builds answer
 > that the link is not supported). Do not build production flows on it yet.
 
 ```bash
-R=https://github.com/Paymaster-Technologies/sk-login/releases/download/v0.11.0-beta.1
-npm i $R/paymastech-sk-login-core-0.11.0-beta.1.tgz $R/paymastech-sk-login-nestjs-0.11.0-beta.1.tgz $R/paymastech-sk-login-widget-0.11.0-beta.1.tgz
+R=https://github.com/Paymaster-Technologies/sk-login/releases/download/v0.11.0-beta.2
+npm i $R/paymastech-sk-login-core-0.11.0-beta.2.tgz $R/paymastech-sk-login-nestjs-0.11.0-beta.2.tgz $R/paymastech-sk-login-widget-0.11.0-beta.2.tgz
 ```
 
 The mirror of a data request: the site hands records to the person and
@@ -385,7 +385,7 @@ irreversible to `saved`.
 ## Signing a document (draft)
 
 > A draft: protocol § 4.9 is not final and the format may still change.
-> It ships only in pre-releases (now `0.11.0-beta.1`, installed from the
+> It ships only in pre-releases (now `0.11.0-beta.2`, installed from the
 > release files as above) and needs a Secret Keeper build that knows the
 > exchange (a beta; released builds answer that the link is not
 > supported). Do not build production flows on it yet.
@@ -428,8 +428,9 @@ SkLoginModule.forRoot<User>({
       };
     },
     // The signature is checked. Store it before the app hears "signed".
-    onSigned: async ({ sid, address, document, publicKey, signature }) => {
-      await orders.storeSignature(sid, { address, document, publicKey, signature });
+    // Called once per request: keep all six values, `site` is your own.
+    onSigned: async ({ site, address, sid, document, publicKey, signature }) => {
+      await orders.storeSignature(sid, { site, address, sid, document, publicKey, signature });
     },
   },
 });
@@ -471,14 +472,17 @@ for your own tests.
 The signed message is
 
 ```
-"secret-keeper/sign/v1" \n <site> \n <address> \n <document text>
+"secret-keeper/sign/v1" \n <site> \n <address> \n <sid> \n <document text>
 ```
 
-so one signature stands for one document, on one site, from one address.
-`verifyDocumentSignature({ site, address, document, publicKey, signature })`
-repeats the check anywhere, with no secret and no network: the five values
+so one signature stands for one document, on one site, from one address,
+in one request: `sid` is the number of the request the library issued.
+`verifyDocumentSignature({ site, address, sid, document, publicKey, signature })`
+repeats the check anywhere, with no secret and no network: the six values
 are all it needs (`publicKey` and `signature` in base64url without
-padding, or as bytes). Keep all five, and keep the document as text.
+padding, or as bytes). Keep all six, and keep the document as text.
+The document is the last part and may hold line feeds; `site`, `address`
+and `sid` may not, and a check with a line feed in one of them fails.
 
 What it does not prove, and what is therefore yours to do:
 
@@ -487,12 +491,17 @@ What it does not prove, and what is therefore yours to do:
   same seed phrase. Your server knows they go together: the reply arrived
   in an envelope from that address, and the library takes a signature only
   when its `address` is the sender of the envelope. A third party that
-  gets the five values later has your word for it. Record the pair
+  gets the six values later has your word for it. Record the pair
   (address, public key) when you first see it and refuse a different key
   for the same address.
-- **That the document is signed once.** The same five values verify
-  forever. Put into the fields what makes a replay useless: an operation
-  number your server spends once, a deadline.
+- **That the signature is used once.** A signature belongs to its
+  request: sent in reply to another request, even for the same document
+  text, it does not stand, and signing the same text again gives another
+  signature. But the same six values verify forever, and the check does
+  not know which requests you issued. Store the signature under its
+  `sid` and act on a `sid` once; a deadline or an operation number in the
+  fields tells the person, and anyone who reads the document later, what
+  the signature was for.
 - **That the person agreed to what you meant.** They agreed to the text
   the app showed. Write the fields so that they read without your page.
 
@@ -513,16 +522,33 @@ What it does not prove, and what is therefore yours to do:
 `challenged` (the app scanned), `delivered` (with `sender`: the document
 is in the app, the person is reading it; this step lasts up to
 `readTtlMs`, five minutes by default), `signed` (with `site`, `address`,
-`document`, `publicKey`, `signature`), `cancelled` (declined in the app),
-`rejected` (the app sent a signature that does not stand), `expired`.
+`sid`, `document`, `publicKey`, `signature`), `cancelled` (declined in
+the app), `declined` (closed on the page), `rejected` (the app sent a
+signature that does not stand), `expired`.
 
-`onSigned` runs before the app gets its answer. A `LoginError` thrown
-there goes to the app as the refusal; any other failure answers the app
-with 500 and leaves the request as it was. The app sends a signature
-once: after a failure it tells the person that the outcome is unknown and
-does not try again, so the page stays in `delivered` until the time runs
-out. Closing the popup does not cancel the request: the person may
-already be reading the document in the app.
+`onSigned` runs before the app gets its answer, and once per request:
+while it runs, a second copy of the same reply, the app's refusal and the
+page's decline are all answered `409 in-progress`, on any replica that
+shares the store, and after it returned it is never called for that
+request again. A `LoginError` thrown there goes to the app as the
+refusal; any other failure answers the app with 500. Either way the
+request is open again as it was. The app sends a signature once: after a
+failure it tells the person that the outcome is unknown and does not try
+again, so the page stays in `delivered` until the time runs out. A
+process that dies inside `onSigned` leaves the request closed for
+everyone until its time runs out.
+
+### Closing the request from the page
+
+`POST sign/decline { sid }` closes a request of the same session that is
+not signed yet; the widget calls it when the popup is closed before the
+signature. The app that already has the document then gets
+`403 { error: 'declined' }` in reply to its signature (or to the code)
+and tells the person that the request was closed on the page and the
+document is not signed. A signature that reached the server first
+stands: the decline is answered `409 in-progress`, `onSigned` has run,
+and `sign/status` says `signed`. If your page acts on the signature,
+act on what the server stored, not on the popup being open.
 
 ## How the app finds your server
 
@@ -618,7 +644,7 @@ Keeper derives them from the host in the QR:
 | --- | --- | --- | --- |
 | `POST /sk/login` | app | `text/plain`, envelope | challenge envelope `text/plain` (for `sk-login`), `{ sent: true }` (for `sk-login-code`), `204` (for `sk-login-cancel`) or `4xx { error, message }` |
 | `POST /sk/request` | app | `text/plain`, envelope | challenge envelope `text/plain` (for `sk-data-request`), `204` (for `sk-data` and `sk-data-cancel`) or `4xx { error, message }`; `404 not-configured` without `dataRequest` |
-| `POST /sk/sign` (draft) | app | `text/plain`, envelope | challenge envelope `text/plain` (for `sk-sign-request`), the order envelope `text/plain` (for `sk-sign-claim`), `204` (for `sk-sign` with a signature that stands, and for `sk-sign-cancel`) or `4xx { error, message }`; `500` when `onSigned` failed; `404 not-configured` without `sign` |
+| `POST /sk/sign` (draft) | app | `text/plain`, envelope | challenge envelope `text/plain` (for `sk-sign-request`), the order envelope `text/plain` (for `sk-sign-claim`), `204` (for `sk-sign` with a signature that stands, and for `sk-sign-cancel`) or `4xx { error, message }` (`403 declined` after the page closed the request); `500` when `onSigned` failed; `404 not-configured` without `sign` |
 | `POST /sk/save` (draft) | app | `text/plain`, envelope | challenge envelope `text/plain` (for `sk-save-request`); for `sk-save-claim` the packet envelope `text/plain`, or `202` with an empty body while the page has not confirmed (the app repeats the claim); `204` (for `sk-save-done` and `sk-save-cancel`) or `4xx { error, message }`; `404 not-configured` without `save` |
 
 The page's routes live under the prefix `api/sk` (`routePrefix` in
@@ -636,7 +662,8 @@ The page's routes live under the prefix `api/sk` (`routePrefix` in
 | `GET save/status?sid=` (draft) | browser | | `{ state, expiresInMs }` for `new`, `challenged`, `approved`; `{ state: 'waiting', code, sender, expiresInMs }`; `{ state: 'delivered', sender }`; `{ state: 'saved', sender, saved }`; `{ state }` for `cancelled`, `declined`, `expired`; with `save` only |
 | `POST save/approve`, `POST save/decline` (draft) | browser | `{ sid }` | `204`, `401`, `404 { error: 'sid-expired' }` (unknown, expired or another session's request), `409 { error: 'in-progress' }` (nothing to confirm or decline in this state); with `save` only |
 | `POST sign/init` (draft) | browser | any JSON, passed to `sign.offer` | `{ sid, document, bound, payloadUrl, schemeUrl, expiresAt, ttlMs, expiresInMs, qrSvg? }` (`document` is the text that will be signed), `401 { error: 'unauthorized' }`, `404 { error: 'nothing-to-sign' }`, `500 { error: 'bad-document' \| 'unsupported' }` when your document breaks the format (the reason is in the server log); with `sign` only |
-| `GET sign/status?sid=` (draft) | browser | | `{ state, expiresInMs }` for `new`, `challenged`; `{ state: 'delivered', sender, expiresInMs }`; `{ state: 'signed', site, address, document, publicKey, signature }`; `{ state }` for `cancelled`, `rejected`, `expired`; with `sign` only |
+| `GET sign/status?sid=` (draft) | browser | | `{ state, expiresInMs }` for `new`, `challenged`; `{ state: 'delivered', sender, expiresInMs }`; `{ state: 'signed', site, address, sid, document, publicKey, signature }`; `{ state }` for `cancelled`, `declined`, `rejected`, `expired`; with `sign` only |
+| `POST sign/decline` (draft) | browser | `{ sid }` | `204`, `401`, `404 { error: 'sid-expired' }` (unknown, expired or another session's request), `409 { error: 'in-progress' }` (signed, being stored or already closed); with `sign` only |
 | `POST login`, `POST data` | older app builds | as `/sk/login` and `/sk/request` | aliases from the time the endpoints were per-service entries in the app |
 
 Without `dataRequest` (or `save` for the save routes, `sign` for the sign routes) these routes answer `404 { error: 'not-configured' }`.
@@ -651,7 +678,7 @@ Without `dataRequest` (or `save` for the save routes, `sign` for the sign routes
 | `sid-expired` | 404 | the sid is not found or has expired (2 minutes by default) |
 | `code-invalid` | 400 / 410 | the code did not match; after 5 attempts the request is closed (410) |
 | `access-denied` | 403 | `access` returned `denied`; `reason` carries its reason. Saving and signing (drafts): the request is bound to another Secret Keeper profile |
-| `declined` | 403 | (saving, draft) the person pressed "Decline" on the page; the waiting app gets this refusal |
+| `declined` | 403 | (saving, draft) the person pressed "Decline" on the page; (signing, draft) the page closed the request before the signature; the app that has the request gets this refusal |
 | `bad-signature` | 400 | (signing, draft) the app's reply holds no signature of this document by the key of the sender that stands; the request becomes `rejected` |
 | `kind-mismatch` | 400 | (data request) the app sent a record of another kind than the one requested, or values that are not a JSON object of strings |
 

@@ -30,11 +30,18 @@
 //      `{"v":1,"signatures":[{"address","publicKey","signature"}]}`. The
 //      server checks that the address is the sender of the envelope and
 //      that the signature stands over the document it handed out, for its
-//      own site, and answers 2xx or `bad-signature`. A refusal of the
-//      person comes in an sk-sign-cancel envelope.
+//      own site and for this very request, and answers 2xx or
+//      `bad-signature`. A refusal of the person comes in an sk-sign-cancel
+//      envelope.
+//
+// The page may close the request before the signature arrives (`decline`:
+// the person closed the popup): the app then gets the refusal `declined`
+// instead of an accepted signature.
 //
 // What the signature is made over and how anyone checks it: `signMessage`
-// and `verifyDocumentSignature`.
+// and `verifyDocumentSignature`. The sid of the request is under the
+// signature, so a signature belongs to one request: the same document
+// signed in another request gives another signature.
 
 import { randomBytes } from 'node:crypto';
 
@@ -88,9 +95,11 @@ export interface SignField {
 }
 
 /**
- * A document to sign: what the person reads on the screen of the app. Put
- * everything that must not be replayed into its fields (an operation
- * number, a deadline, a nonce): the protocol does not read them.
+ * A document to sign: what the person reads on the screen of the app. A
+ * signature is bound to its request by the sid, so it cannot be passed off
+ * as a second consent to the same text. What the person must see and what
+ * a later reader of the document must know (an operation number, a
+ * deadline) still belongs in the fields: the protocol does not read them.
  */
 export interface SignDocument {
   /** The type for a program; take your own, `<host>:<name>`
@@ -206,6 +215,8 @@ export interface DocumentSignature {
   site: string;
   /** The sk1… address of the signer. */
   address: string;
+  /** The request the signature was given in: the sid of `init`. */
+  sid: string;
   /** The document text exactly as it was signed. */
   document: string;
   /** Ed25519 public key of the signer: base64url without padding, or 32 bytes. */
@@ -223,9 +234,12 @@ function bytes(value: string | Uint8Array): Uint8Array | undefined {
 
 /**
  * Checks a signature under a document: Ed25519 (RFC 8032, strict) over
- * `"secret-keeper/sign/v1" \n site \n address \n document`. Anyone who has
- * the five values can repeat the check; a damaged key or signature is
- * `false`, never an exception.
+ * `"secret-keeper/sign/v1" \n site \n address \n sid \n document`. Anyone
+ * who has the six values can repeat the check; a damaged key or signature
+ * is `false`, never an exception. So is a line feed in the site, the
+ * address or the sid: the document comes last and may hold line feeds, the
+ * values before it may not, or the same bytes would read as another
+ * request and another document.
  *
  * What `true` proves: the holder of `publicKey` signed this document for
  * this site and named `address` as their own. That the key belongs to the
@@ -237,7 +251,7 @@ export function verifyDocumentSignature(signed: DocumentSignature): boolean {
   const publicKey = bytes(signed.publicKey);
   const signature = bytes(signed.signature);
   if (!publicKey || !signature) return false;
-  return verifyBytes({ site: signed.site, address: signed.address, document: signed.document, publicKey, signature });
+  return verifyBytes({ site: signed.site, address: signed.address, sid: signed.sid, document: signed.document, publicKey, signature });
 }
 
 /**
@@ -245,9 +259,10 @@ export function verifyDocumentSignature(signed: DocumentSignature): boolean {
  * got the code. `delivered`: the document went to the app, the person is
  * reading it. `signed`: the signature is checked and accepted.
  * `cancelled`: the person refused in the app. `rejected`: the app's reply
- * held no valid signature.
+ * held no valid signature. `declined`: the page closed the request before
+ * a signature arrived.
  */
-export type SignState = 'new' | 'challenged' | 'delivered' | 'signed' | 'cancelled' | 'rejected';
+export type SignState = 'new' | 'challenged' | 'delivered' | 'signed' | 'cancelled' | 'rejected' | 'declined';
 
 export interface SignPending extends SidEntry {
   /** The page session that opened the request: only it sees the outcome. */
@@ -266,6 +281,9 @@ export interface SignPending extends SidEntry {
   sender?: string;
   code?: string;
   codeAttempts: number;
+  /** A signature that stands has arrived and `onSigned` is running: until
+   *  it returns, nothing else changes the request. */
+  signing?: boolean;
   /** The signer's key and signature, base64url (state signed). */
   publicKey?: string;
   signature?: string;
@@ -273,9 +291,8 @@ export interface SignPending extends SidEntry {
 
 export type SignStore = SidStore<SignPending>;
 
-/** A checked signature with the request it closes. */
+/** A checked signature with the request it closes (`sid`). */
 export interface SignedDocument extends DocumentSignature {
-  sid: string;
   /** The page session that opened the request. */
   owner: string;
   publicKey: string;
@@ -293,12 +310,15 @@ export interface SkSignOptions extends ServiceOptions {
   readTtlMs?: number;
   /**
    * The signature is checked: the place to store it with your own data
-   * (the document text, the address, the key and the signature are all a
-   * later check needs). Called before the app gets its answer: a
-   * `LoginError` thrown here goes to the app as the refusal, anything else
-   * fails the app's request, and the app then tells the person that the
-   * outcome is unknown. May run again for the same `sid` when two copies
-   * of the app's envelope arrive at once: store by `sid`.
+   * (the site, the address, the sid, the document text, the key and the
+   * signature are all a later check needs). Called before the app gets its
+   * answer: a `LoginError` thrown here goes to the app as the refusal,
+   * anything else fails the app's request, and the app then tells the
+   * person that the outcome is unknown; in both cases the request stays
+   * open. Runs once at a time per request: a second copy of the app's
+   * envelope that arrives meanwhile is refused, on several replicas too,
+   * and so are a cancel and a `decline`. After it returns the request is
+   * signed and it is not called for this `sid` again.
    */
   onSigned?: (signed: SignedDocument) => void | Promise<void>;
   /**
@@ -363,8 +383,8 @@ export type SignPoll =
   /** The person is reading the document; `sender` is the address that took it. */
   | { state: 'delivered'; sender: string; expiresInMs: number }
   /** Everything a check needs, see `verifyDocumentSignature`. */
-  | { state: 'signed'; site: string; address: string; document: string; publicKey: string; signature: string }
-  | { state: 'cancelled' | 'rejected' | 'expired' };
+  | { state: 'signed'; site: string; address: string; sid: string; document: string; publicKey: string; signature: string }
+  | { state: 'cancelled' | 'rejected' | 'declined' | 'expired' };
 
 const OPEN: readonly SignState[] = ['new', 'challenged', 'delivered'];
 
@@ -461,7 +481,10 @@ export class SkSign {
     const meta = this.parseMeta(content.meta);
     const texts = this.messages[lang];
     const ownRequest = (entry: SignPending, ...states: SignState[]) => {
-      if (!states.includes(entry.state) || entry.sender !== sender) {
+      // The page closed the request while this app had it: the app tells
+      // the person so instead of "refresh the QR".
+      if (entry.state === 'declined' && entry.sender === sender) throw new LoginError(403, 'declined', texts.signDeclined);
+      if (!states.includes(entry.state) || entry.sender !== sender || entry.signing) {
         throw new LoginError(409, 'in-progress', 'no such step is waiting for this sender');
       }
     };
@@ -494,10 +517,14 @@ export class SkSign {
           return { write: 'set', done: () => ({ kind: 'order', armored: order, address: sender }) };
         });
 
-      case 'sk-sign':
-        return this.change<SignReply>(meta.sid, async (entry) => {
+      case 'sk-sign': {
+        // The request is taken first (`signing`, written under the revision
+        // that was read), the service stores the signature second, the
+        // request becomes signed third: of two copies of the envelope only
+        // one gets past the first write, so `onSigned` runs once.
+        const signed = await this.change<SignedDocument>(meta.sid, (entry) => {
           ownRequest(entry, 'delivered');
-          const given = this.signatureOf(content.text, sender, entry.document);
+          const given = this.signatureOf(content.text, sender, entry);
           if (!given) {
             entry.state = 'rejected';
             return {
@@ -507,6 +534,7 @@ export class SkSign {
               },
             };
           }
+          entry.signing = true;
           const signed: SignedDocument = {
             sid: entry.sid,
             owner: entry.owner,
@@ -515,12 +543,27 @@ export class SkSign {
             document: entry.document,
             ...given,
           };
-          await this.onSigned?.(signed);
-          entry.state = 'signed';
-          entry.publicKey = given.publicKey;
-          entry.signature = given.signature;
-          return { write: 'set', done: () => ({ kind: 'signed', ...signed }) };
+          return { write: 'set', done: () => signed };
         });
+        try {
+          await this.onSigned?.(signed);
+        } catch (error) {
+          // The service did not take the signature: the request is open
+          // again, as before the envelope. The service's error is what the
+          // app must hear, whatever happens to this write.
+          await this.settle(meta.sid, (entry) => {
+            entry.signing = undefined;
+          }).catch(() => {});
+          throw error;
+        }
+        await this.settle(meta.sid, (entry) => {
+          entry.state = 'signed';
+          entry.signing = undefined;
+          entry.publicKey = signed.publicKey;
+          entry.signature = signed.signature;
+        });
+        return { kind: 'signed', ...signed };
+      }
 
       case 'sk-sign-cancel':
         return this.change(meta.sid, (entry) => {
@@ -533,6 +576,24 @@ export class SkSign {
       default:
         throw new LoginError(400, 'bad-meta', `unexpected envelope type: ${meta.type}`);
     }
+  }
+
+  /**
+   * The page closed the request (the person closed the popup or pressed
+   * "Cancel" there): it is over, and an app that has the document open
+   * gets the refusal `declined` instead of an accepted signature. Only the
+   * session that opened the request, only before a signature that stands
+   * has arrived: after that the request is signed (or `onSigned` is
+   * running) and the refusal here is 409.
+   */
+  async decline(sid: string, owner: string): Promise<void> {
+    await this.change(sid, (entry) => {
+      if (entry.owner !== owner) throw new LoginError(404, 'sid-expired', 'sign request expired');
+      if (!OPEN.includes(entry.state) || entry.signing) throw new LoginError(409, 'in-progress', 'nothing to decline for this request');
+      entry.state = 'declined';
+      entry.code = undefined;
+      return { write: 'set', done: () => undefined };
+    });
   }
 
   /**
@@ -557,6 +618,7 @@ export class SkSign {
           state: 'signed',
           site: this.target,
           address: entry.sender!,
+          sid: entry.sid,
           document: entry.document,
           publicKey: entry.publicKey!,
           signature: entry.signature!,
@@ -569,9 +631,10 @@ export class SkSign {
   /**
    * The signature from the app's reply, or `undefined` when there is none
    * that stands: the reply must hold exactly one entry, for the address
-   * that sent the envelope, with a signature over `document` for this site.
+   * that sent the envelope, with a signature over the document of the
+   * request, for this site and this request.
    */
-  private signatureOf(text: string, sender: string, document: string): { publicKey: string; signature: string } | undefined {
+  private signatureOf(text: string, sender: string, request: SignPending): { publicKey: string; signature: string } | undefined {
     let reply: unknown;
     try {
       reply = JSON.parse(text);
@@ -585,7 +648,7 @@ export class SkSign {
     if (!isObject(entry)) return undefined;
     const { address, publicKey, signature } = entry;
     if (address !== sender || typeof publicKey !== 'string' || typeof signature !== 'string') return undefined;
-    const ok = verifyDocumentSignature({ site: this.target, address: sender, document, publicKey, signature });
+    const ok = verifyDocumentSignature({ site: this.target, address: sender, sid: request.sid, document: request.document, publicKey, signature });
     return ok ? { publicKey, signature } : undefined;
   }
 
@@ -599,17 +662,41 @@ export class SkSign {
   }
 
   /** One change of a live request, see `changeEntry`; a new state is reported to `onState`. */
-  private change<T>(sid: string, step: (entry: SignPending) => Change<T> | Promise<Change<T>>): Promise<T> {
+  private change<T>(
+    sid: string,
+    step: (entry: SignPending) => Change<T> | Promise<Change<T>>,
+    load: () => Promise<SignPending> = () => this.live(sid),
+  ): Promise<T> {
     let before: SignState | undefined;
     return changeEntry(
       this.store,
-      () => this.live(sid),
+      load,
       (entry) => this.lifetime(entry),
       (entry) => {
         before = entry.state;
         return step(entry);
       },
       (entry) => (entry.state === before ? undefined : reportState(this.onState, { sid, state: entry.state, owner: entry.owner })),
+    );
+  }
+
+  /**
+   * The write after `onSigned`: the request was taken by this very
+   * envelope, so its deadline is not asked again (the service may have
+   * stored the signature a moment past it).
+   */
+  private settle(sid: string, apply: (entry: SignPending) => void): Promise<void> {
+    return this.change(
+      sid,
+      (entry) => {
+        apply(entry);
+        return { write: 'set', done: () => undefined };
+      },
+      async () => {
+        const entry = await this.store.get(sid);
+        if (!entry) throw new Error(`sk-login: sign request ${sid} is gone from the store`);
+        return entry;
+      },
     );
   }
 

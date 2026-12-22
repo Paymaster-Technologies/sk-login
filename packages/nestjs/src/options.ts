@@ -83,7 +83,7 @@ export interface SkLoginModuleOptions<User = unknown> {
   save?: SaveOptions;
   /**
    * Signing a document (protocol § 4.9, a draft): routes `sign/init`,
-   * `sign/status` and the app endpoint `sk/sign`. Without this option those
+   * `sign/status`, `sign/decline` and the app endpoint `sk/sign`. Without this option those
    * routes answer 404 `not-configured`.
    */
   sign?: SignOptions;
@@ -232,12 +232,14 @@ export interface SignOptions {
    */
   offer?: (http: HttpPair, payload: unknown) => SignOffer | undefined | Promise<SignOffer | undefined>;
   /**
-   * The signature is checked: store it with your own data (the document
-   * text, the address, the key and the signature are all a later check
-   * needs). Called before the app gets its answer: a `LoginError` thrown
-   * here goes to the app as the refusal, anything else answers the app
-   * with 500, and the app then tells the person that the outcome is
-   * unknown. May run again for the same `sid`: store by `sid`.
+   * The signature is checked: store it with your own data (the site, the
+   * address, the sid, the document text, the key and the signature are
+   * all a later check needs). Called before the app gets its answer: a
+   * `LoginError` thrown here goes to the app as the refusal, anything else
+   * answers the app with 500, and the app then tells the person that the
+   * outcome is unknown; in both cases the request stays open. Runs once
+   * at a time per request, on several replicas too, and never again for a
+   * `sid` once it has returned.
    */
   onSigned?: (signed: SignedDocument) => void | Promise<void>;
   /** Request store; process memory by default. Several replicas need a

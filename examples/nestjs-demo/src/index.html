@@ -52,17 +52,19 @@
   <h2>Sign a document</h2>
   <p class="muted">The site gives a document, Secret Keeper shows all of it and signs it with the key of your
     address (protocol § 4.9, a draft). Signed in, only your profile gets the document. The server checks the
-    signature; the five values below are all anyone needs to repeat the check. Everything here is made up.</p>
+    signature; the six values below are all anyone needs to repeat the check. Closing the popup before the
+    signature arrives withdraws the request. Everything here is made up.</p>
   <p><button id="sign" type="button">Sign a transfer order</button></p>
   <p id="signed" class="muted"></p>
   <form id="verify">
     <label class="row">Site <input name="site" autocomplete="off" size="30"></label>
     <label class="row">Address <input name="address" autocomplete="off" size="50"></label>
+    <label class="row">Request <input name="sid" autocomplete="off" size="40"></label>
     <label class="row">Document <textarea name="document" rows="6" spellcheck="false"></textarea></label>
     <label class="row">Public key <input name="publicKey" autocomplete="off" size="50"></label>
     <label class="row">Signature <textarea name="signature" rows="2" spellcheck="false"></textarea></label>
     <p><button type="submit">Check the signature</button> <span id="verified"></span></p>
-    <p class="muted">Change one letter of the document, the site or the address: the signature no longer stands.</p>
+    <p class="muted">Change one letter of the document, the site, the address or the request: the signature no longer stands.</p>
   </form>
 </section>
 
@@ -124,7 +126,7 @@
   const signedNote = document.getElementById('signed');
   const verifyForm = document.getElementById('verify');
   const verified = document.getElementById('verified');
-  const names = ['site', 'address', 'document', 'publicKey', 'signature'];
+  const names = ['site', 'address', 'sid', 'document', 'publicKey', 'signature'];
   // The check by the server's public route: the same function the server ran on the app's reply.
   const check = async () => {
     const body = Object.fromEntries(names.map((name) => [name, verifyForm.elements[name].value]));

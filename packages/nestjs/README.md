@@ -8,8 +8,8 @@ the user's vault. With `save` configured (a draft, pre-release only) it
 mounts `save/init`, `save/status`, `save/approve`, `save/decline` and the
 app endpoint `sk/save` for handing records to the user's vault. With
 `sign` configured (a draft, pre-release only) it mounts `sign/init`,
-`sign/status` and the app endpoint `sk/sign` for a document the user
-signs in the app.
+`sign/status`, `sign/decline` and the app endpoint `sk/sign` for a
+document the user signs in the app.
 
 ```bash
 npm i @paymastech/sk-login-nestjs
@@ -54,7 +54,7 @@ import { SkLoginModule } from '@paymastech/sk-login-nestjs';
       // sign: {
       //   owner: ({ req }) => ownerKey(sessions.tokenFrom(req)),
       //   offer: async ({ req }, payload) => ({ document: await documentFor(req, payload), address: (await sessions.userOf(req)).skAddress }),
-      //   onSigned: ({ sid, address, document, publicKey, signature }) => signatures.put(sid, { address, document, publicKey, signature }),
+      //   onSigned: ({ site, address, sid, document, publicKey, signature }) => signatures.put(sid, { site, address, sid, document, publicKey, signature }),
       // },
     }),
   ],

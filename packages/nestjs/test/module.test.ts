@@ -622,14 +622,14 @@ describe('signing a document (§ 4.9) over HTTP', () => {
   };
   const sign = (type: string, sid: string, extra: { code?: string; challenge?: number } = {}, plaintext = '') =>
     encryptEnvelope({ sender: phone, recipientAddress: server.address, plaintext, meta: signMeta(TARGET, type, sid, extra) });
-  const signature = (document: string, site = TARGET) =>
+  const signature = (sid: string, document: string, site = TARGET) =>
     JSON.stringify({
       v: 1,
       signatures: [
         {
           address: phone.address,
           publicKey: Buffer.from(phone.ed25519Public).toString('base64url'),
-          signature: Buffer.from(signDocument(phone, site, document)).toString('base64url'),
+          signature: Buffer.from(signDocument(phone, site, sid, document)).toString('base64url'),
         },
       ],
     });
@@ -638,6 +638,7 @@ describe('signing a document (§ 4.9) over HTTP', () => {
     const http = request(app.getHttpServer());
     await http.post('/auth/sk/sign/init').send({}).expect(404);
     await http.get('/auth/sk/sign/status?sid=x').expect(404);
+    await http.post('/auth/sk/sign/decline').send({ sid: 'x' }).expect(404);
     await http.post('/sk/sign').set('content-type', 'text/plain').send('hello').expect(404);
   });
 
@@ -698,6 +699,7 @@ describe('signing a document (§ 4.9) over HTTP', () => {
 
       await http.post('/api/sk/sign/init').send({ sample: 'transfer' }).expect(401);
       await http.get('/api/sk/sign/status?sid=x').expect(401);
+      await http.post('/api/sk/sign/decline').send({ sid: 'x' }).expect(401);
       const nothing = await http.post('/api/sk/sign/init').set('x-session', 'a').send({ sample: 'other' }).expect(404);
       expect(nothing.body.error).toBe('nothing-to-sign');
       // A document the app would refuse is the service's own fault.
@@ -720,21 +722,24 @@ describe('signing a document (§ 4.9) over HTTP', () => {
 
       // The service could not store the signature: not "signed" for the app.
       down = true;
-      await text('sk-sign', sid, {}, signature(document)).expect(500);
+      await text('sk-sign', sid, {}, signature(sid, document)).expect(500);
       down = false;
-      await text('sk-sign', sid, {}, signature(document)).expect(204);
+      await text('sk-sign', sid, {}, signature(sid, document)).expect(204);
       const signed = await http.get(`/api/sk/sign/status?sid=${sid}`).set('x-session', 'a').expect(200);
       expect(signed.body).toEqual({
         state: 'signed',
         site: TARGET,
         address: phone.address,
+        sid,
         document,
         publicKey: Buffer.from(phone.ed25519Public).toString('base64url'),
         signature: expect.any(String),
       });
       expect(verifyDocumentSignature(signed.body)).toBe(true);
       const { state: _state, ...evidence } = signed.body;
-      expect(stored).toEqual([{ sid, owner: ownerKey('a'), ...evidence }]);
+      expect(stored).toEqual([{ owner: ownerKey('a'), ...evidence }]);
+      // Signed stays signed: the page closing the popup after that changes nothing.
+      expect((await http.post('/api/sk/sign/decline').set('x-session', 'a').send({ sid }).expect(409)).body).toEqual({ error: 'in-progress' });
       // Another session does not see the request.
       expect((await http.get(`/api/sk/sign/status?sid=${sid}`).set('x-session', 'b').expect(200)).body).toEqual({ state: 'expired' });
 
@@ -742,7 +747,7 @@ describe('signing a document (§ 4.9) over HTTP', () => {
       const second = await http.post('/api/sk/sign/init').set('x-session', 'b').send({ sample: 'transfer' }).expect(200);
       expect(second.body.bound).toBe(false);
       const document2 = await takeOrder(second.body.sid);
-      const refused = await text('sk-sign', second.body.sid, {}, signature(document2, 'other.example')).set('accept-language', 'ru').expect(400);
+      const refused = await text('sk-sign', second.body.sid, {}, signature(second.body.sid, document2, 'other.example')).set('accept-language', 'ru').expect(400);
       expect(refused.body.error).toBe('bad-signature');
       expect(refused.body.message).toMatch(/[а-я]/);
       expect((await http.get(`/api/sk/sign/status?sid=${second.body.sid}`).set('x-session', 'b').expect(200)).body).toEqual({ state: 'rejected' });
@@ -753,11 +758,25 @@ describe('signing a document (§ 4.9) over HTTP', () => {
       await text('sk-sign-cancel', third.body.sid).expect(204);
       expect((await http.get(`/api/sk/sign/status?sid=${third.body.sid}`).set('x-session', 'b').expect(200)).body).toEqual({ state: 'cancelled' });
 
+      // The page closed the popup while the person was reading: the app's signature is refused.
+      const fourth = await http.post('/api/sk/sign/init').set('x-session', 'b').send({ sample: 'transfer' }).expect(200);
+      const document4 = await takeOrder(fourth.body.sid);
+      await http.post('/api/sk/sign/decline').set('x-session', 'b').send({}).expect(400);
+      // Another session cannot close it.
+      await http.post('/api/sk/sign/decline').set('x-session', 'a').send({ sid: fourth.body.sid }).expect(404);
+      await http.post('/api/sk/sign/decline').set('x-session', 'b').send({ sid: fourth.body.sid }).expect(204);
+      const declined = await text('sk-sign', fourth.body.sid, {}, signature(fourth.body.sid, document4)).set('accept-language', 'ru').expect(403);
+      expect(declined.body.error).toBe('declined');
+      expect(declined.body.message).toMatch(/[а-я]/);
+      expect((await http.get(`/api/sk/sign/status?sid=${fourth.body.sid}`).set('x-session', 'b').expect(200)).body).toEqual({ state: 'declined' });
+      await http.post('/api/sk/sign/decline').set('x-session', 'b').send({ sid: fourth.body.sid }).expect(409);
+
       expect(stored).toHaveLength(1);
       expect(states).toEqual([
         ...['challenged', 'delivered', 'signed'],
         ...['challenged', 'delivered', 'rejected'],
         ...['challenged', 'delivered', 'cancelled'],
+        ...['challenged', 'delivered', 'declined'],
       ]);
     } finally {
       await signApp.close();

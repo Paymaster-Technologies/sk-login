@@ -165,8 +165,8 @@ export class FakePhoneController {
         await sign.handleEnvelope(envelope('sk-sign-cancel'), 'en');
         return res.type('application/json').send(JSON.stringify({ cancelled: true, items, document: order.document }));
       }
-      // The site in the message is the one from the link: here the target of the service.
-      const signature = signDocument(phone, sign.target, forge ? `${order.document} ` : order.document);
+      // The site and the sid in the message are the ones from the link: here the target of the service.
+      const signature = signDocument(phone, sign.target, sid, forge ? `${order.document} ` : order.document);
       const reply = JSON.stringify({
         v: 1,
         signatures: [

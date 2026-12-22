@@ -1,6 +1,6 @@
 {
   "name": "@paymastech/sk-login-widget",
-  "version": "0.11.0-beta.1",
+  "version": "0.11.0-beta.2",
   "description": "Secret Keeper popups for the browser: sign-in, data request and saving to the vault (QR, status polling, manual code) without a framework",
   "license": "MIT",
   "repository": { "type": "git", "url": "https://github.com/Paymaster-Technologies/sk-login.git", "directory": "packages/widget" },

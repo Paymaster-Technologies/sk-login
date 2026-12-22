@@ -80,7 +80,8 @@ export type RefusalCode =
   | 'code-invalid'
   | 'access-denied'
   | 'kind-mismatch'
-  | 'declined';
+  | 'declined'
+  | 'bad-signature';
 
 /** Protocol error: HTTP status, reason code and user-facing text;
  *  `access-denied` also carries the service's refusal reason (for the browser). */

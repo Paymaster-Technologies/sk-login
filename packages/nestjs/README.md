@@ -6,7 +6,10 @@ default) and exports `SkLoginService`. With `dataRequest` configured it also
 mounts `request/init`, `request/status` and `data` for filling forms from
 the user's vault. With `save` configured (a draft, pre-release only) it
 mounts `save/init`, `save/status`, `save/approve`, `save/decline` and the
-app endpoint `sk/save` for handing records to the user's vault.
+app endpoint `sk/save` for handing records to the user's vault. With
+`sign` configured (a draft, pre-release only) it mounts `sign/init`,
+`sign/status` and the app endpoint `sk/sign` for a document the user
+signs in the app.
 
 ```bash
 npm i @paymastech/sk-login-nestjs
@@ -46,13 +49,20 @@ import { SkLoginModule } from '@paymastech/sk-login-nestjs';
       //   owner: ({ req }) => ownerKey(sessions.tokenFrom(req)),
       //   offer: async ({ req }, payload) => ({ records: await recordsFor(req, payload), address: (await sessions.userOf(req)).skAddress }),
       // },
+      // Optional, a draft: signing a document (§ 4.9). `offer` answers the page's sign/init with a
+      // document from your own data; `onSigned` gets the checked signature before the app hears "signed".
+      // sign: {
+      //   owner: ({ req }) => ownerKey(sessions.tokenFrom(req)),
+      //   offer: async ({ req }, payload) => ({ document: await documentFor(req, payload), address: (await sessions.userOf(req)).skAddress }),
+      //   onSigned: ({ sid, address, document, publicKey, signature }) => signatures.put(sid, { address, document, publicKey, signature }),
+      // },
     }),
   ],
 })
 export class AppModule {}
 ```
 
-`ownerKey` is exported from this package too.
+`ownerKey` and `verifyDocumentSignature` are exported from this package too.
 
 With ConfigService:
 

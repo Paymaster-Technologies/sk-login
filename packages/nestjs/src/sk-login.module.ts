@@ -22,7 +22,9 @@ import { SkLoginService } from './sk-login.service.js';
  * The app's endpoints `sk/login` and `sk/request` at the root (Secret Keeper
  * derives them from the site host); the page's routes under `routePrefix`
  * (`api/sk` by default): init, status, code, target; with `dataRequest` also
- * request/init, request/status. `SkLoginService` is exported for your own providers.
+ * request/init, request/status; with `save` and `sign` their routes and the
+ * endpoints `sk/save` and `sk/sign`. `SkLoginService` is exported for your
+ * own providers.
  */
 @Module({})
 export class SkLoginModule {

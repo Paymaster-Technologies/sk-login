@@ -10,7 +10,9 @@ app for a vault record (login and password, card details, personal data)
 and handing the values to the page. `mountSkSave` (a draft, pre-release
 only) is "save to Secret Keeper": the site hands records to the app, the
 popup shows the QR and, when the server asks for it, the code of the app
-with "Hand over" and "Decline". A bottom sheet on narrow screens, a
+with "Hand over" and "Decline". `mountSkSign` (a draft, pre-release only)
+is "sign a document": the popup shows the QR and follows the app until
+the server has checked the signature. A bottom sheet on narrow screens, a
 centered card on wide ones. No framework, about 40 KB, injects its own
 styles. The look is that of the popups on
 [auth.secretkeeper.net](https://auth.secretkeeper.net), the reference consumer.
@@ -19,7 +21,8 @@ Works against the routes mounted by
 [`@paymastech/sk-login-nestjs`](https://www.npmjs.com/package/@paymastech/sk-login-nestjs)
 or any adapter on top of `@paymastech/sk-login-core` (`init`, `status`,
 `code` for the sign-in; `request/init`, `request/status` for data requests;
-`save/init`, `save/status`, `save/approve`, `save/decline` for saving).
+`save/init`, `save/status`, `save/approve`, `save/decline` for saving;
+`sign/init`, `sign/status` for signing).
 
 ## Setup
 
@@ -73,6 +76,22 @@ button.onclick = () => save.open({ card: 'c-17' });   // the argument goes to th
 
 The records never pass through the page: the server hands them to the app
 in an envelope, the widget follows only the state.
+
+Give a document to sign (a draft: protocol § 4.9 is not final):
+
+```ts
+import { mountSkSign } from '@paymastech/sk-login-widget';
+const sign = mountSkSign({
+  apiBase: '/api/sk',
+  lang: 'en',
+  onDocument: (text) => { preview.textContent = text; },   // the text the app is about to show
+  onSigned: ({ site, address, document, publicKey, signature }) => { note.textContent = `Signed by ${address}`; },
+});
+button.onclick = () => sign.open({ order: 'o-17' });   // the argument goes to the server's sign/init as the JSON body
+```
+
+The page gets the signature for display only: the server has checked and
+stored it before the popup says "signed".
 
 ## Options
 
@@ -132,6 +151,26 @@ server (`transport.decline`, not awaited), so an app that scanned
 meanwhile gets a refusal instead of the records. When the time runs out
 after the records went to the app, the final view says that the outcome
 is unknown: the app's report may have been lost.
+
+`mountSkSign` (a draft):
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `texts` | | override any strings (`Partial<SignTexts>`) |
+| `onDocument(document)` | | the server issued a request: the document text that will be signed, as `sign/init` returned it |
+| `onSigned({ site, address, document, publicKey, signature })` | | the server checked the signature: the five values a later check needs; the popup shows "signed" with "Done" |
+| `onRejected()` | | the app sent a signature that does not stand (a final view) |
+| `onCancelled()` | | the person declined in the app (a final view) |
+| `onUnauthorized()` | reload | the page session is gone (`sign/init` or `sign/status` answered 401) |
+| `transport` | the module's routes under `apiBase` | own server calls: `init(payload?)`, `status(sid)`, `subscribe?(sid, onSignal)`; `httpSignTransport(apiBase, fetchOpts?)` is the default one |
+
+It returns `{ open(payload?), close(), destroy(), element }`. The popup
+never shows a code: the app asks the person on its own screen, with the
+document in front of them. Closing the popup does not cancel the request
+on the server, the person may already be reading the document in the app.
+While they read, the popup waits as long as the server does (five minutes
+by default); when that time runs out the final view says that the
+document is not signed.
 
 `mountSkLogin` returns `{ open(), close(), destroy(), element }`. `close()` with a request
 in flight ignores further answers to that sid and, when the transport has

@@ -15,9 +15,15 @@ import {
   type SavePoll,
   type SaveRecord,
   type SaveReply,
+  type SignDocument,
+  type SignInit,
+  type SignInitOptions,
+  type SignPoll,
+  type SignReply,
   SkDataRequest,
   SkLogin,
   SkSave,
+  SkSign,
   type TargetInfo,
   identityFromMnemonic,
 } from '@paymastech/sk-login-core';
@@ -39,6 +45,8 @@ export class SkLoginService<User = unknown> {
   readonly request: SkDataRequest | undefined;
   /** Saving to the vault (§ 4.8); undefined without the `save` option. */
   readonly save: SkSave | undefined;
+  /** Signing a document (§ 4.9); undefined without the `sign` option. */
+  readonly sign: SkSign | undefined;
 
   constructor(@Inject(SK_LOGIN_OPTIONS) readonly options: SkLoginModuleOptions<User>) {
     const identity = options.identity ?? (options.mnemonic ? identityFromMnemonic(options.mnemonic) : undefined);
@@ -80,6 +88,22 @@ export class SkLoginService<User = unknown> {
           store: options.save.store,
           onState: options.save.onState,
           ttlMs: options.save.ttlMs ?? options.ttlMs,
+          describe: options.describe,
+          geo: options.geo,
+          messages: options.messages,
+        })
+      : undefined;
+    this.sign = options.sign
+      ? new SkSign({
+          identity,
+          site: options.target.site,
+          target: options.target.id,
+          legacyTargets: options.target.legacyTargets,
+          store: options.sign.store,
+          onSigned: options.sign.onSigned,
+          onState: options.sign.onState,
+          ttlMs: options.sign.ttlMs ?? options.ttlMs,
+          readTtlMs: options.sign.readTtlMs,
           describe: options.describe,
           geo: options.geo,
           messages: options.messages,
@@ -171,9 +195,42 @@ export class SkLoginService<User = unknown> {
     return this.saving().decline(sid, owner);
   }
 
+  /**
+   * Sign request plus the QR as SVG: `document` goes to the person of the
+   * session `owner`; `options.address` binds the request to the profile
+   * the person signed in with. Throws `SignDocumentError` for a document
+   * the app would refuse to show, and without the `sign` option.
+   */
+  async initSign(
+    document: SignDocument | string,
+    owner: string,
+    ctx?: RequestContext,
+    options?: SignInitOptions,
+  ): Promise<SignInit & { qrSvg?: string }> {
+    const init = await this.signing().init(document, owner, ctx, options);
+    if (this.options.qr === false) return init;
+    const qrSvg = await QRCode.toString(init.payloadUrl, { type: 'svg', margin: 0, errorCorrectionLevel: 'H' });
+    return { ...init, qrSvg };
+  }
+
+  handleSignEnvelope(body: string, lang: Lang): Promise<SignReply> {
+    return this.signing().handleEnvelope(body, lang);
+  }
+
+  /** The state for the page; a signed request carries the document, the
+   *  address, the key and the signature. */
+  pollSign(sid: string, owner: string): Promise<SignPoll> {
+    return this.signing().poll(sid, owner);
+  }
+
   /** Public information about the service (`GET target`). */
   target(loginUrl: string, requestUrl?: string): TargetInfo {
     return this.login.targetInfo(loginUrl, this.request ? requestUrl : undefined);
+  }
+
+  private signing(): SkSign {
+    if (!this.sign) throw new Error('SkLoginModule: signing documents is not configured (`sign` option)');
+    return this.sign;
   }
 
   private saving(): SkSave {

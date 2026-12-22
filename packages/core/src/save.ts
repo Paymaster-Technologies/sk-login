@@ -162,12 +162,15 @@ function senderHost(site: string): string {
 
 /** A line for the person: runs of whitespace become one space, the edges
  *  are cut. */
-function line(raw: unknown, max: number, what: string): string {
+function line(raw: unknown, max: number, what: string, bad: Refusal): string {
   if (typeof raw !== 'string') throw bad(`${what} must be a string`);
   const value = raw.replace(/\s+/g, ' ').replace(/^ | $/g, '');
   if (value.length > max) throw bad(`${what} is longer than ${max}`);
   return value;
 }
+
+/** The refusal for a rule that is broken: what to throw with `message`. */
+type Refusal = (message: string) => Error;
 
 function bad(message: string): SavePacketError {
   return new SavePacketError('bad-packet', message);
@@ -201,19 +204,25 @@ export function checkSavePacket(text: string, site: string): void {
   records.forEach((record, i) => checkRecord(record, site, `records[${i}]`));
 }
 
-interface CheckedField {
+/** A field that passed the shape check. Not a part of the public API. */
+export interface CheckedField {
   key?: string;
   value: string;
 }
 
-function checkRecord(raw: unknown, site: string, at: string): void {
+/**
+ * The shape and the limits of one record, whatever its type: the part of
+ * the rules a record of a packet shares with a document to sign (protocol
+ * § 4.9). `bad` makes the refusal. Not a part of the public API.
+ */
+export function checkRecordShape(raw: unknown, at: string, bad: Refusal): { type: string; fields: CheckedField[] } {
   if (!isObject(raw)) throw bad(`${at} is not an object`);
   const type = raw.type;
   if (typeof type !== 'string' || type.length > SAVE_LIMITS.type || !TYPE_RE.test(type)) {
     throw bad(`${at}.type must be lower-case latin letters, digits and . - _ : (at most ${SAVE_LIMITS.type}), starting with a letter or a digit`);
   }
-  if (line(raw.typeName, SAVE_LIMITS.typeName, `${at}.typeName`) === '') throw bad(`${at}.typeName is empty`);
-  if (raw.title != null) line(raw.title, SAVE_LIMITS.title, `${at}.title`);
+  if (line(raw.typeName, SAVE_LIMITS.typeName, `${at}.typeName`, bad) === '') throw bad(`${at}.typeName is empty`);
+  if (raw.title != null) line(raw.title, SAVE_LIMITS.title, `${at}.title`, bad);
   const description = raw.description ?? '';
   if (typeof description !== 'string' || description.length > SAVE_LIMITS.description) {
     throw bad(`${at}.description must be a string of at most ${SAVE_LIMITS.description}`);
@@ -225,13 +234,18 @@ function checkRecord(raw: unknown, site: string, at: string): void {
   const fields: CheckedField[] = [];
   const keys = new Set<string>();
   rawFields.forEach((field, i) => {
-    const checked = checkField(field, `${at}.fields[${i}]`);
+    const checked = checkField(field, `${at}.fields[${i}]`, bad);
     if (checked.key !== undefined) {
       if (keys.has(checked.key)) throw bad(`${at}.fields: the key ${checked.key} repeats`);
       keys.add(checked.key);
     }
     fields.push(checked);
   });
+  return { type, fields };
+}
+
+function checkRecord(raw: unknown, site: string, at: string): void {
+  const { type, fields } = checkRecordShape(raw, at, bad);
   const dictionary = KNOWN_DICTIONARIES[type];
   if (!dictionary) return;
   const values = new Map<string, string>();
@@ -254,13 +268,13 @@ function checkRecord(raw: unknown, site: string, at: string): void {
   }
 }
 
-function checkField(raw: unknown, at: string): CheckedField {
+function checkField(raw: unknown, at: string, bad: Refusal): CheckedField {
   if (!isObject(raw)) throw bad(`${at} is not an object`);
   const key = raw.key;
   if (key != null && (typeof key !== 'string' || key.length > SAVE_LIMITS.fieldKey || !KEY_RE.test(key))) {
     throw bad(`${at}.key must be latin letters, digits and . - _ (at most ${SAVE_LIMITS.fieldKey})`);
   }
-  if (line(raw.name, SAVE_LIMITS.fieldName, `${at}.name`) === '') throw bad(`${at}.name is empty`);
+  if (line(raw.name, SAVE_LIMITS.fieldName, `${at}.name`, bad) === '') throw bad(`${at}.name is empty`);
   const value = raw.value;
   if (typeof value !== 'string' || value === '' || value.length > SAVE_LIMITS.value) {
     throw bad(`${at}.value must be a non-empty string of at most ${SAVE_LIMITS.value}`);

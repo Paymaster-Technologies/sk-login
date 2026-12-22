@@ -98,16 +98,48 @@ await save.decline(sid, ownerKey(sessionToken));
 The packet is wiped from the store when it is handed over or the request
 ends. See "Saving to the vault (draft)" in the repository README.
 
-Several replicas need a shared request store: `store` of both classes takes
+Signing a document (protocol § 4.9, a draft: pre-release only, the format
+may change):
+
+```ts
+import { SkSign, SignDocumentError, verifyDocumentSignature, ownerKey } from '@paymastech/sk-login-core';
+
+const sign = new SkSign({
+  identity,
+  site: 'example.com',
+  // the signature is checked; store it before the app hears "signed"
+  onSigned: async ({ sid, address, document, publicKey, signature }) => { await signatures.put(sid, { address, document, publicKey, signature }); },
+});
+
+// POST sign/init (browser): the document comes from your own data for the session.
+// `address` binds the request to the profile the person signed in with.
+const init = await sign.init(document, ownerKey(sessionToken), ctx, { address: user.skAddress });   // throws SignDocumentError for a document the app would refuse
+
+// POST /sk/sign (phone, text/plain)
+const r = await sign.handleEnvelope(bodyText, lang);
+// 'challenge' | 'order' -> reply with r.armored as text/plain; 'signed' | 'cancelled' -> 204; LoginError 'bad-signature' -> 400
+
+// GET sign/status (browser): { state } | { state: 'delivered', sender } | { state: 'signed', site, address, document, publicKey, signature }
+const poll = await sign.poll(sid, ownerKey(sessionToken));
+
+// anywhere, later: no secret and no network
+const stands = verifyDocumentSignature({ site, address, document, publicKey, signature });
+```
+
+The signature is made over the document text as the app received it,
+bound to the site and the address. See "Signing a document (draft)" in
+the repository README for what it proves and what it does not.
+
+Several replicas need a shared request store: `store` of every class takes
 any `SidStore` (`get`, `set(entry, ttlMs, expectedRev?)`, `delete(sid,
 expectedRev?)`, both conditional on the revision and atomic);
-`@paymastech/sk-login-redis` is a ready one. `onState` of both classes
+`@paymastech/sk-login-redis` is a ready one. `onState` of every class
 reports every stored change of a request (`{ sid, state }`, plus `owner`
 for a data request), to signal the page instead of polling. `EntrySeal`
 encrypts an entry for a store outside the process with a key derived from
 the server identity. See "Running in a cluster" in the repository README.
 
-Exports: `SkLogin`, `SkDataRequest`, `SkSave`, `SavePacketError`, `checkSavePacket`, `savePacket`, `SAVE_LIMITS`, `saveMeta`, `LoginError`, `MemoryPendingStore`,
+Exports: `SkLogin`, `SkDataRequest`, `SkSave`, `SavePacketError`, `checkSavePacket`, `savePacket`, `SAVE_LIMITS`, `saveMeta`, `SkSign`, `SignDocumentError`, `checkSignDocument`, `signDocumentText`, `verifyDocumentSignature`, `signMeta`, `signDocument` (the app's side, for tests), `LoginError`, `MemoryPendingStore`,
 `MemorySidStore`, `PendingStore`, `DataRequestStore`, `SidStore`, `SidEntry`,
 `changeEntry`, `EntrySeal`, `LoginStateEvent`, `DataStateEvent`,
 `KINDS`, `isKind`, `requestFields`, `ownerKey`, `resolveService`, `normalizeSite`, `SITE_HOST_RE`, `SITE_PATH_RE`, `TargetInfo`, `contextFromHeaders`, `describeContext`,

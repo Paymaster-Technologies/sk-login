@@ -7,15 +7,18 @@ export {
   SK_LOGIN_OPTIONS,
   SK_REQUEST_ENDPOINT,
   SK_SAVE_ENDPOINT,
+  SK_SIGN_ENDPOINT,
   type DataRequestOptions,
   type HttpPair,
   type OnAuthenticated,
   type SaveOffer,
   type SaveOptions,
+  type SignOffer,
+  type SignOptions,
   type SkLoginModuleAsyncOptions,
   type SkLoginModuleOptions,
 } from './options.js';
-export { SavePacketError, ownerKey } from '@paymastech/sk-login-core';
+export { LoginError, SavePacketError, SignDocumentError, ownerKey, verifyDocumentSignature } from '@paymastech/sk-login-core';
 export type {
   AccessDecider,
   AccessDecision,
@@ -26,4 +29,9 @@ export type {
   SaveField,
   SaveRecord,
   SaveStore,
+  DocumentSignature,
+  SignDocument,
+  SignField,
+  SignStore,
+  SignedDocument,
 } from '@paymastech/sk-login-core';

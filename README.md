@@ -36,11 +36,11 @@ The repository is a monorepo of four packages and an example:
 
 | Package | What it is |
 | --- | --- |
-| [`@paymastech/sk-login-core`](packages/core) | Framework-agnostic protocol: envelope cryptography, sign-in requests (`SkLogin`), data requests (`SkDataRequest`), saving to the vault (`SkSave`, a draft), challenge code, verification, stores. |
+| [`@paymastech/sk-login-core`](packages/core) | Framework-agnostic protocol: envelope cryptography, sign-in requests (`SkLogin`), data requests (`SkDataRequest`), saving to the vault (`SkSave`, a draft), signing a document (`SkSign` and `verifyDocumentSignature`, a draft), challenge code, verification, stores. |
 | [`@paymastech/sk-login-nestjs`](packages/nestjs) | NestJS module: `SkLoginModule.forRoot(...)` mounts the sign-in routes (and the data request routes when configured) and provides `SkLoginService`. |
-| [`@paymastech/sk-login-widget`](packages/widget) | Browser popups: sign-in (QR, "with the app" button, waiting, manual code, refusal, timeout) "fill from Secret Keeper" and "save to Secret Keeper" (a draft). Own transport, `complete` step and inline mode for second-factor pages. No framework, ESM plus a single IIFE file. |
+| [`@paymastech/sk-login-widget`](packages/widget) | Browser popups: sign-in (QR, "with the app" button, waiting, manual code, refusal, timeout), "fill from Secret Keeper", "save to Secret Keeper" (a draft) and "sign a document" (a draft). Own transport, `complete` step and inline mode for second-factor pages. No framework, ESM plus a single IIFE file. |
 | [`@paymastech/sk-login-redis`](packages/redis) | Request store in Redis for a service on several replicas: atomic by revision, entries encrypted with a key derived from the server seed phrase. See ["Running in a cluster"](#running-in-a-cluster). |
-| [`examples/nestjs-demo`](examples/nestjs-demo) | Working application: module + widget + cookie session + a card form filled from the vault, sample records saved to the vault, events instead of polling, optionally several replicas on one Redis, plus a phone emulation for development. |
+| [`examples/nestjs-demo`](examples/nestjs-demo) | Working application: module + widget + cookie session + a card form filled from the vault, sample records saved to the vault, a sample document signed and its signature checked, events instead of polling, optionally several replicas on one Redis, plus a phone emulation for development. |
 
 Adapters for other frameworks (Express, Fastify, Next.js, Koa) are built
 on top of `core` in a few dozen lines, see ["Other frameworks"](#other-frameworks).
@@ -259,13 +259,13 @@ in production: the form would be filled with asterisks.
 ## Saving to the vault (draft)
 
 > A draft: protocol § 4.8 is not final and the format may still change.
-> It ships only in pre-releases (now `0.10.0-beta.2`) and needs a Secret
+> It ships only in pre-releases (now `0.11.0-beta.1`) and needs a Secret
 > Keeper build that knows the exchange (a beta; released builds answer
 > that the link is not supported). Do not build production flows on it yet.
 
 ```bash
-R=https://github.com/Paymaster-Technologies/sk-login/releases/download/v0.10.0-beta.2
-npm i $R/paymastech-sk-login-core-0.10.0-beta.2.tgz $R/paymastech-sk-login-nestjs-0.10.0-beta.2.tgz $R/paymastech-sk-login-widget-0.10.0-beta.2.tgz
+R=https://github.com/Paymaster-Technologies/sk-login/releases/download/v0.11.0-beta.1
+npm i $R/paymastech-sk-login-core-0.11.0-beta.1.tgz $R/paymastech-sk-login-nestjs-0.11.0-beta.1.tgz $R/paymastech-sk-login-widget-0.11.0-beta.1.tgz
 ```
 
 The mirror of a data request: the site hands records to the person and
@@ -382,6 +382,148 @@ report is lost, the page stays in `delivered` until the time runs out and
 the widget says that the outcome is unknown. Do not tie anything
 irreversible to `saved`.
 
+## Signing a document (draft)
+
+> A draft: protocol § 4.9 is not final and the format may still change.
+> It ships only in pre-releases (now `0.11.0-beta.1`, installed from the
+> release files as above) and needs a Secret Keeper build that knows the
+> exchange (a beta; released builds answer that the link is not
+> supported). Do not build production flows on it yet.
+
+The site gives the person a document, the app shows all of it and signs
+it with the Ed25519 key of the person's address. The document travels in
+an envelope encrypted to the app, never in a link: the link (the QR, the
+button) carries only a one-time sid, the site and the server address, as
+in sign-in. The app asks the person on its own screen, with every field
+in front of them, and then for the PIN or biometrics. The server checks
+the signature before it answers the app, and hands your code what a later
+check needs.
+
+```ts
+// server: the document comes from your own data for the session, never from the page
+SkLoginModule.forRoot<User>({
+  // ...
+  sign: {
+    owner: ({ req }) => {
+      const token = sessions.tokenFrom(req);
+      return token ? ownerKey(token) : undefined;
+    },
+    offer: async ({ req }, payload) => {
+      const user = await sessions.userOf(req);
+      const order = await orders.pendingFor(user, (payload as { order?: string }).order);
+      if (!order) return undefined;                      // 404 nothing-to-sign
+      return {
+        document: {
+          type: 'registry.example:transfer',             // your own type: <host>:<name>
+          typeName: 'Transfer order',                    // captions are yours, in the language of the page
+          title: `Transfer of ${order.itemText}`,
+          fields: [
+            { key: 'item', name: 'Item', value: order.item },
+            { key: 'to', name: 'New owner', value: order.recipientText },
+            { key: 'operation', name: 'Operation', value: order.id },        // see "What a signature proves"
+            { key: 'expires', name: 'Valid until', value: order.expiresAt },
+          ],
+        },
+        address: user.skAddress,                         // only the profile that signed in gets the document
+      };
+    },
+    // The signature is checked. Store it before the app hears "signed".
+    onSigned: async ({ sid, address, document, publicKey, signature }) => {
+      await orders.storeSignature(sid, { address, document, publicKey, signature });
+    },
+  },
+});
+```
+
+```html
+<script>
+  const sign = SkLoginWidget.mountSkSign({ apiBase: '/api/sk', lang: 'en', onSigned: (signed) => showSigned(signed) });
+  document.querySelector('#sign').addEventListener('click', () => sign.open({ order: 'o-17' }));
+</script>
+```
+
+### The document
+
+`document` is an object, or the JSON text itself when you keep your own
+serialization. The signature is made over the text exactly as the app
+received it: nothing is parsed and written again on the way. The text is
+at most 64 KiB.
+
+| Property | Meaning |
+| --- | --- |
+| `v` | `1`; the library puts it for an object |
+| `type` | your own type `<host>:<name>`, lower-case |
+| `typeName` | the type for the person ("Transfer order"), at most 100 characters |
+| `title` | the document name, optional |
+| `description` | what the document is, optional, at most 500 characters |
+| `fields` | 1 to 30 fields: `{ key?, name, value, type? }`. `name` is the caption (at most 60), `value` a non-empty string (at most 4000), `type` is `text` (default) or `multiline`. `key` names the field for a program (latin letters, digits, `. - _`), unique in the document |
+
+There are no other properties and no masked fields: the app refuses a
+document with a member it does not know or a field it cannot show in
+full, because a person must not sign what they did not see. The library
+checks the document by the same rules before it issues a sid: `init`
+throws `SignDocumentError` (`code`: `bad-document`, `unsupported`).
+`checkSignDocument(text)` and `signDocumentText(document)` are exported
+for your own tests.
+
+### What a signature proves
+
+The signed message is
+
+```
+"secret-keeper/sign/v1" \n <site> \n <address> \n <document text>
+```
+
+so one signature stands for one document, on one site, from one address.
+`verifyDocumentSignature({ site, address, document, publicKey, signature })`
+repeats the check anywhere, with no secret and no network: the five values
+are all it needs (`publicKey` and `signature` in base64url without
+padding, or as bytes). Keep all five, and keep the document as text.
+
+What it does not prove, and what is therefore yours to do:
+
+- **That the key belongs to the address.** The address is made of the
+  person's encryption key, the signing key is another one derived from the
+  same seed phrase. Your server knows they go together: the reply arrived
+  in an envelope from that address, and the library takes a signature only
+  when its `address` is the sender of the envelope. A third party that
+  gets the five values later has your word for it. Record the pair
+  (address, public key) when you first see it and refuse a different key
+  for the same address.
+- **That the document is signed once.** The same five values verify
+  forever. Put into the fields what makes a replay useless: an operation
+  number your server spends once, a deadline.
+- **That the person agreed to what you meant.** They agreed to the text
+  the app showed. Write the fields so that they read without your page.
+
+### Who signs
+
+- **Bound to an address** (`address` in the offer): the person signed in
+  to the site through Secret Keeper, so the site knows their `sk1…`
+  address. Only that profile gets the document. Any other profile is
+  refused (`access-denied`) and does not take the request.
+- **Not bound** (no `address`): whoever opens the link reads the document
+  and may sign it, and you learn who it was from `address` in `onSigned`.
+  Use it only when the document is not private and any signer is
+  acceptable, or when your own code decides by the address afterwards.
+
+### What the page learns
+
+`GET sign/status` answers the session that opened the request: `new`,
+`challenged` (the app scanned), `delivered` (with `sender`: the document
+is in the app, the person is reading it; this step lasts up to
+`readTtlMs`, five minutes by default), `signed` (with `site`, `address`,
+`document`, `publicKey`, `signature`), `cancelled` (declined in the app),
+`rejected` (the app sent a signature that does not stand), `expired`.
+
+`onSigned` runs before the app gets its answer. A `LoginError` thrown
+there goes to the app as the refusal; any other failure answers the app
+with 500 and leaves the request as it was. The app sends a signature
+once: after a failure it tells the person that the outcome is unknown and
+does not try again, so the page stays in `delivered` until the time runs
+out. Closing the popup does not cancel the request: the person may
+already be reading the document in the app.
+
 ## How the app finds your server
 
 The QR (and the "Sign in with the app" link) is
@@ -476,6 +618,7 @@ Keeper derives them from the host in the QR:
 | --- | --- | --- | --- |
 | `POST /sk/login` | app | `text/plain`, envelope | challenge envelope `text/plain` (for `sk-login`), `{ sent: true }` (for `sk-login-code`), `204` (for `sk-login-cancel`) or `4xx { error, message }` |
 | `POST /sk/request` | app | `text/plain`, envelope | challenge envelope `text/plain` (for `sk-data-request`), `204` (for `sk-data` and `sk-data-cancel`) or `4xx { error, message }`; `404 not-configured` without `dataRequest` |
+| `POST /sk/sign` (draft) | app | `text/plain`, envelope | challenge envelope `text/plain` (for `sk-sign-request`), the order envelope `text/plain` (for `sk-sign-claim`), `204` (for `sk-sign` with a signature that stands, and for `sk-sign-cancel`) or `4xx { error, message }`; `500` when `onSigned` failed; `404 not-configured` without `sign` |
 | `POST /sk/save` (draft) | app | `text/plain`, envelope | challenge envelope `text/plain` (for `sk-save-request`); for `sk-save-claim` the packet envelope `text/plain`, or `202` with an empty body while the page has not confirmed (the app repeats the claim); `204` (for `sk-save-done` and `sk-save-cancel`) or `4xx { error, message }`; `404 not-configured` without `save` |
 
 The page's routes live under the prefix `api/sk` (`routePrefix` in
@@ -492,9 +635,11 @@ The page's routes live under the prefix `api/sk` (`routePrefix` in
 | `POST save/init` (draft) | browser | any JSON, passed to `save.offer` | `{ sid, count, bound, payloadUrl, schemeUrl, expiresAt, ttlMs, expiresInMs, qrSvg? }`, `401 { error: 'unauthorized' }`, `404 { error: 'nothing-to-save' }`, `500 { error: 'bad-packet' \| 'bad-version' \| 'foreign-site' }` when your records break the format (the reason is in the server log); with `save` only |
 | `GET save/status?sid=` (draft) | browser | | `{ state, expiresInMs }` for `new`, `challenged`, `approved`; `{ state: 'waiting', code, sender, expiresInMs }`; `{ state: 'delivered', sender }`; `{ state: 'saved', sender, saved }`; `{ state }` for `cancelled`, `declined`, `expired`; with `save` only |
 | `POST save/approve`, `POST save/decline` (draft) | browser | `{ sid }` | `204`, `401`, `404 { error: 'sid-expired' }` (unknown, expired or another session's request), `409 { error: 'in-progress' }` (nothing to confirm or decline in this state); with `save` only |
+| `POST sign/init` (draft) | browser | any JSON, passed to `sign.offer` | `{ sid, document, bound, payloadUrl, schemeUrl, expiresAt, ttlMs, expiresInMs, qrSvg? }` (`document` is the text that will be signed), `401 { error: 'unauthorized' }`, `404 { error: 'nothing-to-sign' }`, `500 { error: 'bad-document' \| 'unsupported' }` when your document breaks the format (the reason is in the server log); with `sign` only |
+| `GET sign/status?sid=` (draft) | browser | | `{ state, expiresInMs }` for `new`, `challenged`; `{ state: 'delivered', sender, expiresInMs }`; `{ state: 'signed', site, address, document, publicKey, signature }`; `{ state }` for `cancelled`, `rejected`, `expired`; with `sign` only |
 | `POST login`, `POST data` | older app builds | as `/sk/login` and `/sk/request` | aliases from the time the endpoints were per-service entries in the app |
 
-Without `dataRequest` (or `save` for the save routes) these routes answer `404 { error: 'not-configured' }`.
+Without `dataRequest` (or `save` for the save routes, `sign` for the sign routes) these routes answer `404 { error: 'not-configured' }`.
 
 `error` codes in replies to the app and the browser:
 
@@ -505,8 +650,9 @@ Without `dataRequest` (or `save` for the save routes) these routes answer `404 {
 | `in-progress` | 409 | a request from another address is already in progress for this sid, or a code/cancel arrived without a request |
 | `sid-expired` | 404 | the sid is not found or has expired (2 minutes by default) |
 | `code-invalid` | 400 / 410 | the code did not match; after 5 attempts the request is closed (410) |
-| `access-denied` | 403 | `access` returned `denied`; `reason` carries its reason. Saving (draft): the request is bound to another Secret Keeper profile |
+| `access-denied` | 403 | `access` returned `denied`; `reason` carries its reason. Saving and signing (drafts): the request is bound to another Secret Keeper profile |
 | `declined` | 403 | (saving, draft) the person pressed "Decline" on the page; the waiting app gets this refusal |
+| `bad-signature` | 400 | (signing, draft) the app's reply holds no signature of this document by the key of the sender that stands; the request becomes `rejected` |
 | `kind-mismatch` | 400 | (data request) the app sent a record of another kind than the one requested, or values that are not a JSON object of strings |
 
 Flow: the browser calls `init`, draws a QR with `payloadUrl`, polls
@@ -546,6 +692,7 @@ request is marked `used`, and further `status` calls for this sid answer
 | `maxBodyBytes` | 16 KiB | envelope body limit |
 | `dataRequest` | off | data requests: `{ owner({ req, res }), items?({ req, res }, kind), store?, onState?({ sid, state, owner }), ttlMs?, testMode? (off), maxBodyBytes? (64 KiB) }`, see "Data request" |
 | `save` (draft) | off | saving to the vault: `{ owner({ req, res }), offer?({ req, res }, payload), store?, onState?({ sid, state, owner }), ttlMs?, maxBodyBytes? (16 KiB) }`, see "Saving to the vault (draft)" |
+| `sign` (draft) | off | signing a document: `{ owner({ req, res }), offer?({ req, res }, payload), onSigned?(signed), store?, onState?({ sid, state, owner }), ttlMs?, readTtlMs? (5 min), maxBodyBytes? (16 KiB) }`, see "Signing a document (draft)" |
 | `routePrefix` | `api/sk` | route prefix |
 
 `forRootAsync({ imports, inject, useFactory, routePrefix })` for
@@ -755,7 +902,7 @@ npm run build      # dist for core, redis, nestjs, widget
 npm run check      # tsc for all packages + vitest
 REDIS_URL=redis://127.0.0.1:6379 npm run check   # the same plus the Redis store against a live Redis (skipped without it)
 npm run demo       # http://localhost:3000, random mnemonic
-DEMO_FAKE_PHONE=1 npm run demo   # plus POST /demo/phone?sid=… instead of a phone (phone-data, phone-save for the other flows)
+DEMO_FAKE_PHONE=1 npm run demo   # plus POST /demo/phone?sid=… instead of a phone (phone-data, phone-save, phone-sign for the other flows)
 SK_TEST_MODE=1 npm run demo      # data requests in the test mode: the app sends masked values
 # several replicas on one Redis: the same mnemonic, different ports
 REDIS_URL=redis://127.0.0.1:6379 SK_SERVER_MNEMONIC="…" PORT=3000 npm run demo
@@ -771,7 +918,11 @@ parser runs on the same file. The same script copies
 `save_edge_packets.json`, packets at the edges of the rules where Dart,
 JavaScript and .NET read one rule differently; the app and the .NET
 library run it too. Where the answers differ this library is stricter
-than the app, never the other way round.
+than the app, never the other way round. The vectors of signing
+(`sign_vectors.json`: signatures, forged ones, documents the app takes
+and refuses) come with the same script, and `app_fixtures.json` holds the
+envelopes the app itself sends in the exchange, signature included: the
+tests let the library answer them.
 
 ## License
 

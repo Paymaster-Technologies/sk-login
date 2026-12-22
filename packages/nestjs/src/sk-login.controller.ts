@@ -1,5 +1,13 @@
 import { Body, Controller, Get, Inject, Logger, Post, Query, Req, Res, type Type } from '@nestjs/common';
-import { LoginError, SavePacketError, contextFromHeaders, isKind, langFromAcceptLanguage, requestFields } from '@paymastech/sk-login-core';
+import {
+  LoginError,
+  SavePacketError,
+  SignDocumentError,
+  contextFromHeaders,
+  isKind,
+  langFromAcceptLanguage,
+  requestFields,
+} from '@paymastech/sk-login-core';
 
 import {
   DEFAULT_DATA_MAX_BODY,
@@ -8,6 +16,7 @@ import {
   SK_LOGIN_OPTIONS,
   SK_REQUEST_ENDPOINT,
   SK_SAVE_ENDPOINT,
+  SK_SIGN_ENDPOINT,
   type SkLoginModuleOptions,
 } from './options.js';
 import { SkLoginService } from './sk-login.service.js';
@@ -22,7 +31,7 @@ interface Reply {
 
 /**
  * The app's endpoints at the root of the application, where Secret Keeper
- * derives them from the site (protocol § 4.5-4.8; an application below the
+ * derives them from the site (protocol § 4.5-4.9; an application below the
  * root of its host names its path in `target.site` and gets these routes
  * under that path from its global prefix or its proxy):
  *
@@ -31,6 +40,8 @@ interface Reply {
  *   POST sk/request     raw envelope (only with `dataRequest`); 200 challenge envelope | 204 | 4xx {error, message}
  *   POST sk/save        raw envelope (only with `save`); 200 challenge or packet envelope | 202 (the page
  *                       has not confirmed yet) | 204 (done, cancel) | 4xx {error, message}
+ *   POST sk/sign        raw envelope (only with `sign`); 200 challenge or order envelope | 204 (the
+ *                       signature is accepted, cancel) | 4xx {error, message}
  *
  * The page's routes under a prefix (`api/sk` by default), the contract the
  * widget expects:
@@ -45,6 +56,10 @@ interface Reply {
  *                       schemeUrl, ttlMs, qrSvg
  *   GET  save/status?sid=     poll by the owner: {state[, code, sender][, saved]}
  *   POST save/approve, save/decline  {sid} by the owner: 204 | 4xx {error}
+ *   POST sign/init      {…} from a page with a session, passed to `sign.offer`: sid, document, bound,
+ *                       payloadUrl, schemeUrl, ttlMs, qrSvg
+ *   GET  sign/status?sid=     poll by the owner: {state[, sender]} | {state:'signed', site, address,
+ *                       document, publicKey, signature}
  *   POST login, data    aliases of sk/login and sk/request from the time the endpoints were
  *                       per-service entries in the app; older app builds still post here
  *
@@ -284,6 +299,65 @@ export function createSkLoginController(prefix: string): Type<unknown> {
         json(res, 500, { error: 'internal', message: 'internal error' });
       }
     }
+
+    @Post(p('sign/init'))
+    async signInit(@Body() payload: unknown, @Req() req: any, @Res() res: Reply) {
+      const sign = this.options.sign;
+      if (!sign?.offer) return signNotConfigured(res);
+      const owner = await sign.owner({ req, res });
+      if (!owner) return json(res, 401, { error: 'unauthorized' });
+      const offer = await sign.offer({ req, res }, payload);
+      if (!offer) return json(res, 404, { error: 'nothing-to-sign' });
+      const ctx = contextFromHeaders((n) => req.headers?.[n], remoteAddress(req), this.options.trustProxy ?? true);
+      try {
+        json(res, 200, await this.sk.initSign(offer.document, owner, ctx, { address: offer.address, items: offer.items }));
+      } catch (e) {
+        if (!(e instanceof SignDocumentError)) throw e;
+        // The service's own document does not fit the format: its developer reads the log.
+        this.log.error(e.message);
+        json(res, 500, { error: e.code });
+      }
+    }
+
+    @Get(p('sign/status'))
+    async signStatus(@Query('sid') sid: string | undefined, @Req() req: any, @Res() res: Reply) {
+      const sign = this.options.sign;
+      if (!sign) return signNotConfigured(res);
+      const owner = await sign.owner({ req, res });
+      if (!owner) return json(res, 401, { error: 'unauthorized' });
+      json(res, 200, await this.sk.pollSign(sid ?? '', owner));
+    }
+
+    @Post(SK_SIGN_ENDPOINT)
+    async sign(@Req() req: any, @Res() res: Reply) {
+      if (!this.options.sign) return signNotConfigured(res);
+      const lang = langFromAcceptLanguage(req.headers?.['accept-language']);
+      let body: string;
+      try {
+        body = await rawBody(req, this.options.sign.maxBodyBytes ?? DEFAULT_MAX_BODY);
+      } catch {
+        return json(res, 413, { error: 'bad-envelope', message: 'body too large' });
+      }
+      try {
+        const reply = await this.sk.handleSignEnvelope(body, lang);
+        // The kind only: the document is never logged.
+        this.log.log(`sign ${reply.kind}`);
+        if (reply.kind === 'challenge' || reply.kind === 'order') {
+          res.status(200).header('cache-control', 'no-store').type('text/plain; charset=utf-8').send(reply.armored);
+          return;
+        }
+        // signed and cancelled: nothing for the app but the status.
+        res.status(204).header('cache-control', 'no-store').send();
+      } catch (e) {
+        if (e instanceof LoginError) {
+          this.log.log(`sign ${e.status} ${e.code}: ${e.message}`);
+          return json(res, e.status, { error: e.code, message: e.message });
+        }
+        // `onSigned` failed: the app tells the person that the outcome is unknown.
+        this.log.error('unexpected', e instanceof Error ? e.stack : String(e));
+        json(res, 500, { error: 'internal', message: 'internal error' });
+      }
+    }
   }
   return SkLoginController;
 }
@@ -294,6 +368,10 @@ function notConfigured(res: Reply): void {
 
 function saveNotConfigured(res: Reply): void {
   json(res, 404, { error: 'not-configured', message: 'saving to the vault is not enabled on this service' });
+}
+
+function signNotConfigured(res: Reply): void {
+  json(res, 404, { error: 'not-configured', message: 'signing documents is not enabled on this service' });
 }
 
 function json(res: Reply, status: number, body: unknown): void {

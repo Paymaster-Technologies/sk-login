@@ -9,7 +9,10 @@
   button { font: inherit; padding: 10px 18px; border-radius: 10px; border: 0; background: #326afb; color: #fff; cursor: pointer; }
   code { background: #f1f1f3; padding: 2px 6px; border-radius: 6px; word-break: break-all; }
   .muted { color: #666; }
-  input { font: inherit; padding: 6px 10px; border-radius: 8px; border: 1px solid #ccc; }
+  input, textarea { font: inherit; padding: 6px 10px; border-radius: 8px; border: 1px solid #ccc; }
+  textarea { width: 100%; box-sizing: border-box; font-size: 13px; font-family: ui-monospace, Menlo, monospace; }
+  label.row { display: block; margin: 8px 0; }
+  .ok { color: #1a7f37; } .fail { color: #cf222e; }
   @media (prefers-color-scheme: dark) { body { background: #010102; color: #fafaff; } code { background: #2c2c30; } }
 </style>
 </head>
@@ -43,6 +46,24 @@
     <button type="button" data-save="recovery-codes">Recovery codes</button>
   </p>
   <p id="saved" class="muted"></p>
+</section>
+
+<section>
+  <h2>Sign a document</h2>
+  <p class="muted">The site gives a document, Secret Keeper shows all of it and signs it with the key of your
+    address (protocol § 4.9, a draft). Signed in, only your profile gets the document. The server checks the
+    signature; the five values below are all anyone needs to repeat the check. Everything here is made up.</p>
+  <p><button id="sign" type="button">Sign a transfer order</button></p>
+  <p id="signed" class="muted"></p>
+  <form id="verify">
+    <label class="row">Site <input name="site" autocomplete="off" size="30"></label>
+    <label class="row">Address <input name="address" autocomplete="off" size="50"></label>
+    <label class="row">Document <textarea name="document" rows="6" spellcheck="false"></textarea></label>
+    <label class="row">Public key <input name="publicKey" autocomplete="off" size="50"></label>
+    <label class="row">Signature <textarea name="signature" rows="2" spellcheck="false"></textarea></label>
+    <p><button type="submit">Check the signature</button> <span id="verified"></span></p>
+    <p class="muted">Change one letter of the document, the site or the address: the signature no longer stands.</p>
+  </form>
 </section>
 
 <script src="/sk-login-widget.js"></script>
@@ -99,6 +120,38 @@
   for (const button of document.querySelectorAll('[data-save]')) {
     button.addEventListener('click', () => { savedNote.textContent = ''; save.open({ sample: button.dataset.save }); });
   }
+
+  const signedNote = document.getElementById('signed');
+  const verifyForm = document.getElementById('verify');
+  const verified = document.getElementById('verified');
+  const names = ['site', 'address', 'document', 'publicKey', 'signature'];
+  // The check by the server's public route: the same function the server ran on the app's reply.
+  const check = async () => {
+    const body = Object.fromEntries(names.map((name) => [name, verifyForm.elements[name].value]));
+    const r = await fetch('/api/verify', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+    const { valid } = await r.json();
+    verified.textContent = valid ? 'The signature stands.' : 'The signature does not stand.';
+    verified.className = valid ? 'ok' : 'fail';
+  };
+  verifyForm.addEventListener('submit', (event) => { event.preventDefault(); check(); });
+  const sign = SkLoginWidget.mountSkSign({
+    transport: { ...SkLoginWidget.httpSignTransport('/api/sk', fetchOpts), subscribe: events },
+    lang: 'en',
+    // The text the app is about to show, before anyone signs it.
+    onDocument: (text) => { verifyForm.elements.document.value = text; },
+    onSigned: (signed) => {
+      for (const name of names) verifyForm.elements[name].value = signed[name];
+      signedNote.textContent = 'Signed by ' + signed.address;
+      check();
+    },
+    onCancelled: () => { signedNote.textContent = 'Declined in the app'; },
+    onRejected: () => { signedNote.textContent = 'The signature did not pass the check'; },
+  });
+  document.getElementById('sign').addEventListener('click', () => {
+    signedNote.textContent = '';
+    verified.textContent = '';
+    sign.open({ sample: 'transfer' });
+  });
 </script>
 </body>
 </html>

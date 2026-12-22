@@ -19,6 +19,12 @@ export interface Messages {
   /** Saving to the vault (§ 4.8): the person pressed "Decline" on the
    *  page. The app has its own text for this refusal. */
   saveDeclined: string;
+  /** Signing a document (§ 4.9): the request is bound to another address
+   *  than the one that scanned the code. */
+  signOtherProfile: string;
+  /** Signing a document (§ 4.9): the app's reply held no signature that
+   *  stands over the document. The app shows this text as the reason. */
+  signRejected: string;
   /** Request context (challenge v2). */
   from: string;
   ip: string;
@@ -32,6 +38,8 @@ export const defaultMessages: Record<Lang, Messages> = {
     kindMismatch: 'Сайт запрашивал другой тип данных. Обновите QR-код и попробуйте ещё раз.',
     saveOtherProfile: 'Эти данные сайт отдаёт другому профилю Secret Keeper: тому, с которым выполнен вход на сайте.',
     saveDeclined: 'Передачу отклонили на странице сайта.',
+    signOtherProfile: 'Этот документ сайт даёт на подпись другому профилю Secret Keeper: тому, с которым выполнен вход на сайте.',
+    signRejected: 'Подпись не прошла проверку. Документ не подписан.',
     from: 'Откуда',
     ip: 'IP-адрес',
     browser: 'Браузер',
@@ -42,6 +50,8 @@ export const defaultMessages: Record<Lang, Messages> = {
     kindMismatch: 'The site asked for a different kind of data. Refresh the QR code and try again.',
     saveOtherProfile: 'The site hands this data to another Secret Keeper profile: the one signed in on the site.',
     saveDeclined: 'The transfer was declined on the page of the site.',
+    signOtherProfile: 'The site gives this document to another Secret Keeper profile to sign: the one signed in on the site.',
+    signRejected: 'The signature did not pass the check. The document is not signed.',
     from: 'Location',
     ip: 'IP address',
     browser: 'Browser',

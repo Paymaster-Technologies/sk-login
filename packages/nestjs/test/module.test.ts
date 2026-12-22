@@ -15,6 +15,11 @@ import {
   requestMeta,
   saveMeta,
   type SaveRecord,
+  signDocument,
+  type SignDocument,
+  type SignedDocument,
+  signMeta,
+  verifyDocumentSignature,
 } from '@paymastech/sk-login-core';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -602,6 +607,160 @@ describe('saving to the vault (§ 4.8) over HTTP', () => {
       ]);
     } finally {
       await saveApp.close();
+    }
+  });
+});
+
+describe('signing a document (§ 4.9) over HTTP', () => {
+  const transfer: SignDocument = {
+    type: 'demo.example:transfer',
+    typeName: 'Transfer order',
+    fields: [
+      { key: 'item', name: 'Item', value: '4400 1234' },
+      { key: 'operation', name: 'Operation', value: '8f2c51a0' },
+    ],
+  };
+  const sign = (type: string, sid: string, extra: { code?: string; challenge?: number } = {}, plaintext = '') =>
+    encryptEnvelope({ sender: phone, recipientAddress: server.address, plaintext, meta: signMeta(TARGET, type, sid, extra) });
+  const signature = (document: string, site = TARGET) =>
+    JSON.stringify({
+      v: 1,
+      signatures: [
+        {
+          address: phone.address,
+          publicKey: Buffer.from(phone.ed25519Public).toString('base64url'),
+          signature: Buffer.from(signDocument(phone, site, document)).toString('base64url'),
+        },
+      ],
+    });
+
+  it('answers not-configured without the sign option', async () => {
+    const http = request(app.getHttpServer());
+    await http.post('/auth/sk/sign/init').send({}).expect(404);
+    await http.get('/auth/sk/sign/status?sid=x').expect(404);
+    await http.post('/sk/sign').set('content-type', 'text/plain').send('hello').expect(404);
+  });
+
+  it('the app takes the document, the service checks and stores the signature, the page sees it', async () => {
+    const states: string[] = [];
+    const stored: SignedDocument[] = [];
+    let down = false;
+    @Module({
+      imports: [
+        SkLoginModule.forRoot<User>({
+          mnemonic: MNEMONIC,
+          target: { site: TARGET },
+          access: async (address): Promise<AccessDecision<User>> => ({ kind: 'granted', user: { address } }),
+          sign: {
+            owner: ({ req }) => (req.headers['x-session'] ? ownerKey(req.headers['x-session']) : undefined),
+            // The document comes from the service's own data; the body only names the sample.
+            offer: ({ req }, payload) => {
+              const sample = (payload as { sample?: unknown } | undefined)?.sample;
+              if (sample === 'broken') return { document: { ...transfer, fields: [] } };
+              if (sample !== 'transfer') return undefined;
+              return {
+                document: transfer,
+                address: req.headers['x-signed-in'] ? phone.address : undefined,
+                items: [{ name: 'Order', value: '#17' }],
+              };
+            },
+            onSigned: (signed) => {
+              if (down) throw new Error('database is down');
+              stored.push(signed);
+            },
+            onState: (event) => void states.push(event.state),
+          },
+        }),
+      ],
+    })
+    class SignModule {}
+    const ref = await Test.createTestingModule({ imports: [SignModule] }).compile();
+    const signApp = ref.createNestApplication();
+    await signApp.init();
+    try {
+      const http = request(signApp.getHttpServer());
+      const text = (type: string, sid: string, extra?: { code?: string; challenge?: number }, plaintext?: string) =>
+        http.post('/sk/sign').set('content-type', 'text/plain').send(sign(type, sid, extra, plaintext));
+      /** Steps 2-3 on behalf of the app: the document from the order. */
+      const takeOrder = async (sid: string): Promise<string> => {
+        const first = await text('sk-sign-request', sid, { challenge: 2 }).expect(200);
+        const challenge = openChallenge(first.text);
+        expect(challenge.meta.type).toBe('sk-sign-challenge');
+        const { code, items } = JSON.parse(challenge.text);
+        expect(items[0]).toEqual({ name: 'Order', value: '#17' });
+        const second = await text('sk-sign-claim', sid, { code }).expect(200);
+        const order = openChallenge(second.text);
+        expect(order.meta.type).toBe('sk-sign-order');
+        const parsed = JSON.parse(order.text);
+        expect(parsed).toEqual({ v: 1, alg: 'ed25519', format: 'sk-document/1', signers: [{ kind: 'main' }], document: parsed.document });
+        return parsed.document;
+      };
+
+      await http.post('/api/sk/sign/init').send({ sample: 'transfer' }).expect(401);
+      await http.get('/api/sk/sign/status?sid=x').expect(401);
+      const nothing = await http.post('/api/sk/sign/init').set('x-session', 'a').send({ sample: 'other' }).expect(404);
+      expect(nothing.body.error).toBe('nothing-to-sign');
+      // A document the app would refuse is the service's own fault.
+      const broken = await http.post('/api/sk/sign/init').set('x-session', 'a').send({ sample: 'broken' }).expect(500);
+      expect(broken.body.error).toBe('bad-document');
+
+      // The whole way.
+      const init = await http.post('/api/sk/sign/init').set('x-session', 'a').set('x-signed-in', '1').send({ sample: 'transfer' }).expect(200);
+      expect(init.body).toMatchObject({ bound: true, qrSvg: expect.stringContaining('<svg') });
+      expect(init.body.payloadUrl).toBe(`https://secretkeeper.net/sign?v=1&sid=${init.body.sid}&site=${TARGET}&address=${server.address}`);
+      expect(JSON.parse(init.body.document)).toEqual({ v: 1, ...transfer });
+      const sid = init.body.sid;
+      const document = await takeOrder(sid);
+      expect(document).toBe(init.body.document);
+      expect((await http.get(`/api/sk/sign/status?sid=${sid}`).set('x-session', 'a').expect(200)).body).toEqual({
+        state: 'delivered',
+        sender: phone.address,
+        expiresInMs: expect.any(Number),
+      });
+
+      // The service could not store the signature: not "signed" for the app.
+      down = true;
+      await text('sk-sign', sid, {}, signature(document)).expect(500);
+      down = false;
+      await text('sk-sign', sid, {}, signature(document)).expect(204);
+      const signed = await http.get(`/api/sk/sign/status?sid=${sid}`).set('x-session', 'a').expect(200);
+      expect(signed.body).toEqual({
+        state: 'signed',
+        site: TARGET,
+        address: phone.address,
+        document,
+        publicKey: Buffer.from(phone.ed25519Public).toString('base64url'),
+        signature: expect.any(String),
+      });
+      expect(verifyDocumentSignature(signed.body)).toBe(true);
+      const { state: _state, ...evidence } = signed.body;
+      expect(stored).toEqual([{ sid, owner: ownerKey('a'), ...evidence }]);
+      // Another session does not see the request.
+      expect((await http.get(`/api/sk/sign/status?sid=${sid}`).set('x-session', 'b').expect(200)).body).toEqual({ state: 'expired' });
+
+      // A signature that does not stand: the refusal with the service's text.
+      const second = await http.post('/api/sk/sign/init').set('x-session', 'b').send({ sample: 'transfer' }).expect(200);
+      expect(second.body.bound).toBe(false);
+      const document2 = await takeOrder(second.body.sid);
+      const refused = await text('sk-sign', second.body.sid, {}, signature(document2, 'other.example')).set('accept-language', 'ru').expect(400);
+      expect(refused.body.error).toBe('bad-signature');
+      expect(refused.body.message).toMatch(/[а-я]/);
+      expect((await http.get(`/api/sk/sign/status?sid=${second.body.sid}`).set('x-session', 'b').expect(200)).body).toEqual({ state: 'rejected' });
+
+      // A refusal of the person.
+      const third = await http.post('/api/sk/sign/init').set('x-session', 'b').send({ sample: 'transfer' }).expect(200);
+      await takeOrder(third.body.sid);
+      await text('sk-sign-cancel', third.body.sid).expect(204);
+      expect((await http.get(`/api/sk/sign/status?sid=${third.body.sid}`).set('x-session', 'b').expect(200)).body).toEqual({ state: 'cancelled' });
+
+      expect(stored).toHaveLength(1);
+      expect(states).toEqual([
+        ...['challenged', 'delivered', 'signed'],
+        ...['challenged', 'delivered', 'rejected'],
+        ...['challenged', 'delivered', 'cancelled'],
+      ]);
+    } finally {
+      await signApp.close();
     }
   });
 });

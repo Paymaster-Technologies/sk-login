@@ -7,35 +7,32 @@ import {
   type IdentityKeys,
 } from './identity';
 
-// Port of lib/crypto/{envelope,envelope_parse}.dart.
+// Порт lib/crypto/{envelope,envelope_parse}.dart.
 //
-// Envelope format: the payload is encrypted once with a random message key,
-// which is then wrapped into a slot for every addressee (recipients plus
-// always the sender itself, otherwise the sender could not read its own
-// history).
-// [0x02][sender_pub 32][eph_pub 32][N 1][slot 48 x N][nonce 24][ct+tag]
-// Slot: AEAD(message_key, KEK_i, nonce=0). The zero nonce is safe: every KEK
-// is unique (an ephemeral key per envelope) and used exactly once.
+// Формат конверта: пейлоад шифруется один раз случайным message key, а тот
+// «заворачивается» в слот для каждого адресата (получатели + всегда сам
+// отправитель — иначе отправитель не прочитал бы свою историю).
+// [0x02][sender_pub 32][eph_pub 32][N 1][слот 48 x N][nonce 24][ct+tag]
+// Слот: AEAD(message_key, KEK_i, nonce=0) — нулевой nonce безопасен, каждый
+// KEK уникален (эфемерный ключ на конверт) и используется один раз.
 // KEK_i = HKDF(ECDH(eph, R_i) || ECDH(sender, R_i), 'secret-keeper/kek/v1').
-// A reader computes HKDF(ECDH(my, eph_pub) || ECDH(my, sender_pub)) and
-// tries every slot; foreign ones are rejected by the AEAD tag. Slots are
-// anonymous and shuffled.
+// Читающий считает HKDF(ECDH(my, eph_pub) || ECDH(my, sender_pub)) и
+// пробует каждый слот — чужие отсеет тег AEAD. Слоты анонимны и перемешаны.
 //
-// Payload (inside the AEAD): [flags u8][sentAt u64 BE, ms Unix UTC]
-// [metaLen u32 BE + meta UTF-8, only when flags&1][when flags&2: the
-// addressees, count u8, then len u8 + bech32 address UTF-8 for each one
-// (without the sender; only slot owners can read them, so the addressees
-// never leak outside)][text UTF-8 to the end].
-// meta is an opaque string for the recipient's automation (by convention
-// JSON {type, data}), not shown in the UI. Version 0x02: the 0x01 payload
-// was raw text and the two cannot be told apart reliably, so old envelopes
-// are rejected by version.
+// Пейлоад (внутри AEAD): [flags u8][sentAt u64 BE, мс Unix UTC]
+// [metaLen u32 BE + meta UTF-8 — только при flags&1][при flags&2 —
+// адресаты: count u8, затем len u8 + bech32-адрес UTF-8 на каждого (без
+// отправителя; читают только владельцы слотов — наружу адресаты не
+// текут)][text UTF-8 до конца].
+// meta — opaque строка для автоматики получателя (конвенция — JSON
+// {type, data}), в UI не отображается. Версия 0x02: пейлоад 0x01 был сырым
+// текстом, различить их надёжно нельзя — старые конверты отбиваются по версии.
 
 const ENVELOPE_VERSION = 0x02;
 const FLAG_HAS_META = 0x01;
 const FLAG_HAS_TO = 0x02;
 const HKDF_KEK_INFO = new TextEncoder().encode('secret-keeper/kek/v1');
-/** Slot length: 32 (message key) + 16 (AEAD tag). Shared with `.skf`. */
+/** Длина слота: 32 (message key) + 16 (тег AEAD). Общая с `.skf`. */
 export const SLOT_LENGTH = 48;
 const MAX_SLOTS = 255;
 const SLOT_NONCE = new Uint8Array(24);
@@ -43,27 +40,27 @@ const SLOT_NONCE = new Uint8Array(24);
 export const ARMOR_BEGIN = '-----BEGIN SECRET MESSAGE V1-----';
 export const ARMOR_END = '-----END SECRET MESSAGE V1-----';
 
-/** Decrypted envelope contents. */
+/** Расшифрованное содержимое конверта. */
 export interface EnvelopeContent {
-  /** Message text (what is shown to the user). */
+  /** Текст сообщения (то, что показывается пользователю). */
   text: string;
-  /** Metadata for the recipient's automation (by convention JSON {type, data}). */
+  /** Метаданные для автоматики получателя (конвенция — JSON {type, data}). */
   meta?: string;
-  /** When the sender built the envelope: ms Unix epoch, UTC. */
+  /** Момент формирования конверта отправителем: мс Unix epoch, UTC. */
   sentAtMs: number;
   /**
-   * Envelope addressees (without the sender); the app uses them to file its
-   * own envelope into the recipient's chat. undefined means the field is
-   * absent (an envelope "to self" or the old format).
+   * Адресаты конверта (без отправителя) — по ним приложение раскладывает
+   * собственный конверт в чат получателя. undefined — поля нет (конверт
+   * «себе» или старый формат).
    */
   recipients?: string[];
 }
 
 /**
- * Wraps the message key into slots for the addressees (recipients plus
- * always the sender itself, no duplicates) under a fresh ephemeral key. The
- * layout is shared by envelopes and `.skf` containers; the slot order is
- * shuffled and means nothing.
+ * Сворачивает message key в слоты для адресатов (получатели + всегда сам
+ * отправитель, без дублей) под свежим эфемерным ключом. Раскладка общая
+ * у конвертов и контейнеров `.skf`; порядок слотов перемешан и ничего не
+ * означает.
  */
 export function wrapKeySlots(options: {
   sender: IdentityKeys;
@@ -103,9 +100,9 @@ export function encryptEnvelope(options: {
   recipientAddress?: string;
   recipientAddresses?: string[];
   plaintext: string;
-  /** Optional metadata, encrypted together with the text. */
+  /** Опциональные метаданные — шифруются вместе с текстом. */
   meta?: string;
-  /** Creation time; defaults to now. */
+  /** Дата формирования; по умолчанию — сейчас. */
   sentAtMs?: number;
 }): string {
   const addresses = [
@@ -119,9 +116,9 @@ export function encryptEnvelope(options: {
     messageKey,
   });
 
-  // Addressees go inside the encrypted payload so that the sender, when
-  // decrypting again, knows whose chat the envelope belongs to. Our own
-  // address is not written: a "message to self" goes to notes anyway.
+  // Адресаты внутри шифрованного пейлоада — чтобы отправитель при повторной
+  // расшифровке знал, в чей чат лёг конверт. Свой адрес не пишем:
+  // «сообщение себе» и так идёт в заметки.
   const to = [...new Set(addresses)].filter(
     (address) => address !== options.sender.address,
   );
@@ -184,7 +181,7 @@ export function decryptEnvelope(options: {
     ),
   });
   if (messageKey === null) {
-    // The envelope is not addressed to us.
+    // Конверт адресован не нам.
     throw new Error('invalid tag');
   }
 
@@ -194,8 +191,8 @@ export function decryptEnvelope(options: {
   return parsePayload(clear);
 }
 
-// AEAD payload: [flags][sentAt u64 BE][metaLen u32 BE + meta?]
-// [count u8 + (len u8 + address)xcount?][text].
+// Пейлоад AEAD: [flags][sentAt u64 BE][metaLen u32 BE + meta?]
+// [count u8 + (len u8 + адрес)xcount?][text].
 function buildPayload(
   text: string,
   meta: string | undefined,
@@ -255,8 +252,8 @@ function parsePayload(payload: Uint8Array): EnvelopeContent {
   );
   const flags = view.getUint8(0);
   if ((flags & ~(FLAG_HAS_META | FLAG_HAS_TO)) !== 0) {
-    // Unknown flags mean an envelope from a future format version: it is
-    // more honest to refuse than to show incorrectly parsed text.
+    // Неизвестные флаги — конверт из будущей версии формата: честнее
+    // отказать, чем показать неверно разобранный текст.
     throw new Error(`Unsupported payload flags: ${flags}`);
   }
   const sentAtMs = Number(view.getBigUint64(1));
@@ -307,24 +304,24 @@ function parsePayload(payload: Uint8Array): EnvelopeContent {
   };
 }
 
-/// Sender address from an armored envelope without decrypting it.
+/// Адрес отправителя из armor-конверта без расшифровки.
 export function senderAddressFromArmor(armored: string): string {
   const binary = parseArmor(armored);
   if (binary.length < 33) throw new Error('Envelope too short');
   return encodeIdentityAddress(binary.subarray(1, 33));
 }
 
-/// Whether the text contains something that looks like our envelope (for the page scanner).
+/// Есть ли в тексте что-то похожее на наш конверт (для сканера страниц).
 export function containsArmor(text: string): boolean {
   const begin = text.indexOf(ARMOR_BEGIN);
   return begin >= 0 && text.indexOf(ARMOR_END) > begin;
 }
 
 /**
- * The canonical armor block (BEGIN…END inclusive) inside arbitrary text:
- * envelopes get forwarded with messenger captions around them ("Igor,
- * 19:20: …" and replies after), so only the block goes out and into
- * decryption. Throws if the marker pair is missing.
+ * Канонический armor-блок (BEGIN…END включительно) внутри произвольного
+ * текста: конверт пересылают с подписями мессенджера вокруг («Игорь,
+ * 19:20: …» и реплики после) — наружу и в расшифровку идёт только блок.
+ * Кидает, если пары маркеров нет.
  */
 export function extractArmor(input: string): string {
   const begin = input.indexOf(ARMOR_BEGIN);
@@ -336,8 +333,8 @@ export function extractArmor(input: string): string {
 }
 
 /**
- * Extracts the message key from the slots of an envelope or an `.skf`
- * container; they share the slot layout. null means none of the slots is ours.
+ * Достаёт message key из слотов конверта или контейнера `.skf` — раскладка
+ * слотов у них общая. null — ни один слот не наш.
  */
 export function unwrapKeySlots(options: {
   recipientPrivate: Uint8Array;
@@ -345,7 +342,7 @@ export function unwrapKeySlots(options: {
   ephPub: Uint8Array;
   slots: Uint8Array[];
 }): Uint8Array | null {
-  // One KEK per reader; try every slot with it.
+  // KEK один на читающего — по нему пробуем каждый слот.
   const kek = kekFromParts(
     x25519.getSharedSecret(options.recipientPrivate, options.ephPub),
     x25519.getSharedSecret(options.recipientPrivate, options.senderPub),
@@ -354,7 +351,7 @@ export function unwrapKeySlots(options: {
     try {
       return xchacha20poly1305(kek, SLOT_NONCE).decrypt(slot);
     } catch {
-      // Not our slot, try the next one.
+      // Слот не наш — пробуем следующий.
     }
   }
   return null;

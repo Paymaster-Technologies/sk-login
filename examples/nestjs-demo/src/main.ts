@@ -4,6 +4,9 @@
 // "Save to the vault" (§ 4.8, a draft) hands sample records to the app:
 // signed in, they go to the address of the session at once; not signed in,
 // the page shows the code of the app and asks first.
+// "Sign a document" (§ 4.9, a draft) gives a sample order to the app, the
+// server checks the signature and the page shows what a later check needs;
+// /api/verify repeats the check for any five values, without the app.
 //
 //   SK_SERVER_MNEMONIC="word1 … word12" npm run demo
 //
@@ -24,9 +27,18 @@
 
 import 'reflect-metadata';
 
-import { Controller, Get, Module, Query, Req, Res } from '@nestjs/common';
+import { Body, Controller, Get, Module, Post, Query, Req, Res } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
-import { generateMnemonic, identityFromMnemonic, ownerKey, type AccessDecision, type SaveRecord } from '@paymastech/sk-login-core';
+import {
+  generateMnemonic,
+  identityFromMnemonic,
+  ownerKey,
+  verifyDocumentSignature,
+  type AccessDecision,
+  type SaveRecord,
+  type SignDocument,
+  type SignedDocument,
+} from '@paymastech/sk-login-core';
 import { SkLoginModule } from '@paymastech/sk-login-nestjs';
 import { RedisSidStore } from '@paymastech/sk-login-redis';
 import { Redis } from 'ioredis';
@@ -85,6 +97,23 @@ class PagesController {
     const token = sessionToken(req);
     if (token) await sessions.delete(token);
     res.header('set-cookie', 'demo_session=; Path=/; Max-Age=0').redirect('/');
+  }
+
+  /**
+   * The check anyone can repeat: the site, the signer's address, the
+   * document text, the public key and the signature. No session and no
+   * secret: the answer follows from the five values alone.
+   */
+  @Post('api/verify')
+  verify(@Body() body: unknown, @Res() res: any) {
+    const given = (body ?? {}) as Record<string, unknown>;
+    const names = ['site', 'address', 'document', 'publicKey', 'signature'] as const;
+    if (!names.every((name) => typeof given[name] === 'string')) {
+      return res.status(400).type('application/json').send(JSON.stringify({ error: 'bad-json' }));
+    }
+    const [site, address, document, publicKey, signature] = names.map((name) => given[name] as string);
+    const valid = verifyDocumentSignature({ site, address, document, publicKey, signature });
+    res.type('application/json').send(JSON.stringify({ valid }));
   }
 
   /**
@@ -149,6 +178,30 @@ const SAVE_SAMPLES: Record<string, () => SaveRecord[]> = {
   ],
 };
 
+/**
+ * What the demo gives to sign, all made up. The app shows every field to
+ * the person and signs the document text as it is. What must not be
+ * replayed goes into the fields: an operation number and a deadline.
+ */
+const SIGN_SAMPLES: Record<string, () => SignDocument> = {
+  transfer: () => ({
+    type: `${SITE.split('/')[0]}:transfer`,
+    typeName: 'Transfer order',
+    title: 'Transfer of item 4400 1234',
+    description: 'After signing the item belongs to the new owner.',
+    fields: [
+      { key: 'item', name: 'Item', value: '4400 1234' },
+      { key: 'to', name: 'New owner', value: 'Demo Recipient' },
+      { name: 'Terms', value: 'No recall.\nIn force at once.', type: 'multiline' },
+      { key: 'operation', name: 'Operation', value: randomBytes(4).toString('hex') },
+      { key: 'expires', name: 'Valid until', value: new Date(Date.now() + 10 * 60 * 1000).toISOString() },
+    ],
+  }),
+};
+
+/** The signatures the demo accepted, by sid: a real service writes them to its database. */
+const signedDocuments = new Map<string, SignedDocument>();
+
 const identity = identityFromMnemonic(process.env.SK_SERVER_MNEMONIC ?? generateMnemonic());
 
 @Module({
@@ -212,6 +265,35 @@ const identity = identityFromMnemonic(process.env.SK_SERVER_MNEMONIC ?? generate
           const token = sessionToken(req);
           const user = token ? await sessions.get(token) : undefined;
           return { records, address: user?.address };
+        },
+        store: redis && new RedisSidStore({ redis, identity }),
+        onState: ({ sid }) => bus.publish(sid),
+      },
+      // Signing a document (§ 4.9, a draft). The owner is the page session,
+      // as for saving.
+      sign: {
+        owner: async ({ req }) => {
+          const token = sessionToken(req);
+          if (token && (await sessions.get(token))) return ownerKey(token);
+          const visitor = visitorToken(req);
+          return visitor ? ownerKey(visitor) : undefined;
+        },
+        // Signed in through Secret Keeper: only that address gets the
+        // document and signs it. Not signed in: whoever opens the link signs
+        // with a key of their own, and the page shows whose it was.
+        offer: async ({ req }, payload) => {
+          const sample = (payload as { sample?: unknown } | undefined)?.sample;
+          const document = typeof sample === 'string' && Object.hasOwn(SIGN_SAMPLES, sample) ? SIGN_SAMPLES[sample]() : undefined;
+          if (!document) return undefined;
+          const token = sessionToken(req);
+          const user = token ? await sessions.get(token) : undefined;
+          return { document, address: user?.address, items: [{ name: 'Document', value: document.title ?? document.typeName }] };
+        },
+        // The signature is checked: keep it before the app hears "signed".
+        // A failure here reaches the app as "the outcome is unknown".
+        onSigned: (signed) => {
+          signedDocuments.set(signed.sid, signed);
+          console.log(`signed: ${signed.address} under a document of ${signed.document.length} characters`);
         },
         store: redis && new RedisSidStore({ redis, identity }),
         onState: ({ sid }) => bus.publish(sid),

@@ -1,8 +1,8 @@
-// @paymastech/sk-login-core: sign-in (§ 4.5), data requests (§ 4.6) and
-// saving to the vault (§ 4.8, a draft) through Secret Keeper,
-// framework-agnostic server side. An adapter provides the HTTP routes on
-// top of SkLogin, SkDataRequest and SkSave (see
-// @paymastech/sk-login-nestjs), the widget is the browser popup.
+// @paymastech/sk-login-core: sign-in (§ 4.5), data requests (§ 4.6),
+// saving to the vault (§ 4.8, a draft) and signing a document (§ 4.9, a
+// draft) through Secret Keeper, framework-agnostic server side. An adapter
+// provides the HTTP routes on top of SkLogin, SkDataRequest, SkSave and
+// SkSign (see @paymastech/sk-login-nestjs), the widget is the browser popup.
 
 export {
   DEFAULT_SID_TTL_MS,
@@ -71,6 +71,40 @@ export {
   type SaveStore,
   type SkSaveOptions,
 } from './save.js';
+export {
+  DEFAULT_SIGN_READ_TTL_MS,
+  SIGN_ALGORITHM,
+  SIGN_DOCUMENT_VERSION,
+  SIGN_FORMAT,
+  SIGN_ORDER_VERSION,
+  SK_SIGN_SCHEME_URL,
+  SK_SIGN_URL,
+  SignDocumentError,
+  SkSign,
+  checkSignDocument,
+  signDocumentText,
+  signMeta,
+  verifyDocumentSignature,
+  type DocumentSignature,
+  type SignDocument,
+  type SignDocumentErrorCode,
+  type SignField,
+  type SignFieldKind,
+  type SignInit,
+  type SignInitOptions,
+  type SignMetaExtra,
+  type SignPending,
+  type SignPoll,
+  type SignReply,
+  type SignState,
+  type SignStateEvent,
+  type SignStore,
+  type SignedDocument,
+  type SkSignOptions,
+} from './sign.js';
+// `signDocument` is the app's side of step 5: a service needs it only to
+// play the app in its own tests.
+export { SK_SIGN_DOMAIN, signDocument, signMessage } from './crypto/sign.js';
 export {
   MAX_SITE_PATH_LENGTH,
   SITE_HOST_RE,

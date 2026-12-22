@@ -13,6 +13,10 @@
 //                                    the page shows the code and waits for "Hand over"), then sk-save-done;
 //                                    &cancel=1 declines in the app after the records arrived. The reply
 //                                    names the records, never their values.
+//   POST /demo/phone-sign?sid=…      signing a document: sk-sign-request, sk-sign-claim, then sk-sign with
+//                                    a signature made by the key of the fake phone; &cancel=1 declines
+//                                    after the document arrived, &forge=1 signs another document (the
+//                                    server answers `bad-signature`)
 
 import { Controller, Inject, Post, Query, Res } from '@nestjs/common';
 import {
@@ -26,6 +30,8 @@ import {
   requestFields,
   requestMeta,
   saveMeta,
+  signDocument,
+  signMeta,
 } from '@paymastech/sk-login-core';
 import { SkLoginService } from '@paymastech/sk-login-nestjs';
 
@@ -134,6 +140,45 @@ export class FakePhoneController {
       }
       await save.handleEnvelope(envelope('sk-save-done', { saved: packet.records.length }), 'en');
       res.type('application/json').send(JSON.stringify({ saved: packet.records.length, code, waited, records, address: phone.address }));
+    } catch (e) {
+      res.status(400).type('application/json').send(JSON.stringify({ error: e instanceof Error ? e.message : String(e) }));
+    }
+  }
+
+  @Post('phone-sign')
+  async sign(@Query('sid') sid: string, @Query('cancel') cancel: string | undefined, @Query('forge') forge: string | undefined, @Res() res: any) {
+    const sign = this.sk.sign;
+    const to = this.sk.serverAddress;
+    try {
+      if (!sign) throw new Error('signing is not configured');
+      const envelope = (type: string, extra: { code?: string; challenge?: number } = {}, plaintext = '') =>
+        encryptEnvelope({ sender: phone, recipientAddress: to, plaintext, meta: signMeta(sign.target, type, sid, extra) });
+      const first = await sign.handleEnvelope(envelope('sk-sign-request', { challenge: 2 }), 'en');
+      if (first.kind !== 'challenge') throw new Error(first.kind);
+      const challenge = decryptEnvelope({ recipient: phone, armored: extractArmor(first.armored) });
+      const { code, items } = JSON.parse(challenge.text) as { code: string; items: unknown[] };
+      const second = await sign.handleEnvelope(envelope('sk-sign-claim', { code }), 'en');
+      if (second.kind !== 'order') throw new Error(second.kind);
+      const order = JSON.parse(decryptEnvelope({ recipient: phone, armored: extractArmor(second.armored) }).text) as { document: string };
+      // The app shows the document here and asks the person, then the PIN.
+      if (cancel) {
+        await sign.handleEnvelope(envelope('sk-sign-cancel'), 'en');
+        return res.type('application/json').send(JSON.stringify({ cancelled: true, items, document: order.document }));
+      }
+      // The site in the message is the one from the link: here the target of the service.
+      const signature = signDocument(phone, sign.target, forge ? `${order.document} ` : order.document);
+      const reply = JSON.stringify({
+        v: 1,
+        signatures: [
+          {
+            address: phone.address,
+            publicKey: Buffer.from(phone.ed25519Public).toString('base64url'),
+            signature: Buffer.from(signature).toString('base64url'),
+          },
+        ],
+      });
+      await sign.handleEnvelope(envelope('sk-sign', {}, reply), 'en');
+      res.type('application/json').send(JSON.stringify({ signed: true, items, address: phone.address }));
     } catch (e) {
       res.status(400).type('application/json').send(JSON.stringify({ error: e instanceof Error ? e.message : String(e) }));
     }

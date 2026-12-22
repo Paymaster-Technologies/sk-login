@@ -6,6 +6,7 @@
 //   mountSkLogin    "Sign in with Secret Keeper" (protocol § 4.5)
 //   mountSkRequest  "Fill from Secret Keeper", a vault record for a form (§ 4.6)
 //   mountSkSave     "Save to Secret Keeper", records of the site for the vault (§ 4.8, a draft)
+//   mountSkSign     "Sign with Secret Keeper", a signature under a document of the site (§ 4.9, a draft)
 //
 //   const login = mountSkLogin({ apiBase: '/api/sk', onSuccess: () => location.reload() });
 //   button.addEventListener('click', () => login.open());
@@ -49,5 +50,17 @@ export {
   type SkSaveWidgetOptions,
   type SkSaved,
 } from './save.js';
+export {
+  httpSignTransport,
+  mountSkSign,
+  signTexts,
+  type SignInitResponse,
+  type SignStatusResponse,
+  type SignTexts,
+  type SkSignTransport,
+  type SkSignWidget,
+  type SkSignWidgetOptions,
+  type SkSigned,
+} from './sign.js';
 export { type CloseReason, type Lang, type SheetOptions, type SheetTexts, type Subscribe, sheetTexts } from './sheet.js';
 export { SK_LOGO } from './logo.js';

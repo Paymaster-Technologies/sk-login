@@ -8,6 +8,10 @@ receives it, the payer types it. "Save to the vault" (protocol § 4.8, a
 draft) goes the other way: the site hands made-up records to the app.
 Signed in, they go to the address of the session at once; not signed in,
 the page shows the code of the app with "Hand over" and "Decline".
+"Sign a document" (protocol § 4.9, a draft) gives a made-up order to the
+app; the page then shows the site, the address, the document, the public
+key and the signature, and `POST /api/verify` repeats the check for any
+five values, with no session and without the app.
 
 The page does not poll: `onState` of the module feeds a Server-Sent Events
 stream (`GET /api/sk-events?sid=…`) and the widget asks `status` on its
@@ -37,6 +41,10 @@ curl -X POST 'http://localhost:3000/demo/phone-save?sid=…'           # takes t
 curl -X POST 'http://localhost:3000/demo/phone-save?sid=…&cancel=1'  # takes the records and declines in the app
 # not signed in, the call waits (a minute at most) until you press "Hand over" on the page;
 # the fake phone signs in as one address, so a page signed in through it gets the records at once
+# signing: press "Sign a transfer order", take the sid from the "Sign with the app" link, then
+curl -X POST 'http://localhost:3000/demo/phone-sign?sid=…'           # takes the document and signs it
+curl -X POST 'http://localhost:3000/demo/phone-sign?sid=…&cancel=1'  # takes the document and declines in the app
+curl -X POST 'http://localhost:3000/demo/phone-sign?sid=…&forge=1'   # signs another text: the server answers bad-signature
 ```
 
 Several replicas on one Redis (the requests in `RedisSidStore`, the demo

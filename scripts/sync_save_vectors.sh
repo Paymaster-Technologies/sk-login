@@ -6,6 +6,11 @@
 # the two cannot drift apart unnoticed. The vectors hold sample data in
 # Russian: they are recorded for the app.
 #
+# Also copies the `sign` section (signing a document, protocol § 4.9):
+# signatures, forged ones, documents the app shows and refuses.
+# packages/core/test/sign.test.ts runs the signature check and the document
+# check on them.
+#
 # Also copies save_edge_packets.json: packets at the edges of the rules,
 # where one rule reads differently in Dart (the app), JavaScript (this
 # library) and .NET. `error` there is the answer of the app, `node` the
@@ -24,7 +29,9 @@ node -e '
 const fs = require("fs");
 const vectors = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
 if (!vectors.save) throw new Error("no save section in the vectors");
+if (!vectors.sign) throw new Error("no sign section in the vectors");
 fs.writeFileSync(process.argv[2], JSON.stringify(vectors.save, null, 2) + "\n");
-' "$src" "$here/packages/core/test/fixtures/save_vectors.json"
+fs.writeFileSync(process.argv[3], JSON.stringify({ mnemonic: vectors.mnemonic, ...vectors.sign }, null, 2) + "\n");
+' "$src" "$here/packages/core/test/fixtures/save_vectors.json" "$here/packages/core/test/fixtures/sign_vectors.json"
 cp "$edge" "$here/packages/core/test/fixtures/save_edge_packets.json"
-echo "save vectors synced from secret_keeper $(git -C "$sk" rev-parse --short HEAD)"
+echo "save and sign vectors synced from secret_keeper $(git -C "$sk" rev-parse --short HEAD)"

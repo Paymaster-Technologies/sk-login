@@ -49,7 +49,7 @@ For .NET there is a separate implementation of the same protocol:
 (`Paymastech.SkLogin` and `Paymastech.SkLogin.AspNetCore`); the widget from
 this repository works with it unchanged. For Python there is
 [Paymaster-Technologies/sk-login-python](https://github.com/Paymaster-Technologies/sk-login-python)
-(a pre-release, sign-in only), with the same widget.
+(a pre-release: sign-in and data requests), with the same widget.
 
 ## Quick start (NestJS)
 

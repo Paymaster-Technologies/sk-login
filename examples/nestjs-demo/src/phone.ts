@@ -8,7 +8,10 @@
 //   POST /demo/phone?sid=…&cancel=1  request + cancel
 //   POST /demo/phone-data?sid=…&kind=…  data request: sk-data-request, then sk-data
 //                                    with a sample record of that kind (&cancel=1 cancels);
-//                                    &fields=k1,k2 as in the link when the page narrowed the request
+//                                    &fields=k1,k2 as in the link when the page narrowed the request.
+//                                    With the demo's own type (kind=<host>:gift-card) the reply is a
+//                                    packet with a made-up record of that type, as the app would send
+//                                    back a record the site gave to the vault
 //   POST /demo/phone-save?sid=…      saving to the vault: sk-save-request, sk-save-claim (repeated while
 //                                    the page shows the code and waits for "Hand over"), then sk-save-done;
 //                                    &cancel=1 declines in the app after the records arrived. The reply
@@ -27,8 +30,8 @@ import {
   generateMnemonic,
   isKind,
   loginMeta,
-  requestFields,
   requestMeta,
+  requestSet,
   saveMeta,
   signDocument,
   signMeta,
@@ -39,6 +42,19 @@ const phone = deriveIdentityKeys(generateMnemonic());
 
 /** A sample vault record of each kind. The card keeps its CVV in the vault;
  *  the app sends only the keys of the request set, and `cvv` is never one. */
+/** What the fake phone sends back for the demo's own type: a made-up
+ *  record, as if the site had saved it to the vault before. */
+const ownRecord = (type: string, keys: readonly string[]) => ({
+  type,
+  typeName: 'Gift card',
+  title: 'Gift card for 30 USD',
+  fields: [
+    { key: 'number', name: 'Number', value: '4400 1234' },
+    { key: 'code', name: 'Code', value: '7QX9-2MLD', type: 'secret' },
+    { name: 'Terms', value: 'One purchase.\nNot combined with other cards.', type: 'multiline' },
+  ].filter((field) => keys.length === 0 || (field.key !== undefined && keys.includes(field.key))),
+});
+
 const samples: Record<string, Record<string, string>> = {
   'login-password': { site: 'example.com', login: 'ivan', password: 'p@ss-w0rd' },
   'card-details': { holder: 'IVAN IVANOV', pan: '4111 1111 1111 1111', exp: '12/29', cvv: '123' },
@@ -83,12 +99,12 @@ export class FakePhoneController {
     const target = this.sk.login.target;
     const to = this.sk.serverAddress;
     try {
-      if (!isKind(kind)) throw new Error('unknown kind');
       // The request set as the app reads it from the link: `fields` or,
-      // without it or with an empty value, the whole dictionary. Both
-      // envelopes declare it in meta.
-      const fields = requestFields(kind, asked ? asked.split(',') : undefined);
-      if (!fields) throw new Error('unsupported fields');
+      // without it or with an empty value, the whole dictionary (for the
+      // service's own type, the whole record). Both envelopes declare it
+      // in meta.
+      const fields = requestSet(kind, asked ? asked.split(',') : undefined);
+      if (!fields) throw new Error('unknown kind or unsupported fields');
       const envelope = (type: string, plaintext: string, extra: { code?: string; challenge?: number } = {}) =>
         encryptEnvelope({ sender: phone, recipientAddress: to, plaintext, meta: requestMeta(target, type, sid, kind, { fields, ...extra }) });
       const reply = await this.sk.handleDataEnvelope(envelope('sk-data-request', '', { challenge: 2 }), 'ru');
@@ -100,8 +116,11 @@ export class FakePhoneController {
         await this.sk.handleDataEnvelope(encryptEnvelope({ sender: phone, recipientAddress: to, plaintext: '', meta }), 'ru');
         return res.type('application/json').send(JSON.stringify({ cancelled: true, items }));
       }
-      const values = Object.fromEntries(fields.filter((key) => key in samples[kind]).map((key) => [key, samples[kind][key]]));
-      await this.sk.handleDataEnvelope(envelope('sk-data', JSON.stringify(values), { code }), 'ru');
+      // A dictionary kind is answered by the values, the service's own type by a packet with the one record.
+      const text = isKind(kind)
+        ? JSON.stringify(Object.fromEntries(fields.filter((key) => key in samples[kind]).map((key) => [key, samples[kind][key]])))
+        : JSON.stringify({ v: 1, records: [ownRecord(kind, fields)] });
+      await this.sk.handleDataEnvelope(envelope('sk-data', text, { code }), 'ru');
       res.type('application/json').send(JSON.stringify({ sent: true, items, address: phone.address }));
     } catch (e) {
       res.status(400).type('application/json').send(JSON.stringify({ error: e instanceof Error ? e.message : String(e) }));

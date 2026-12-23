@@ -155,6 +155,19 @@ const KNOWN_DICTIONARIES: Record<string, readonly string[]> = {
 /** The types the app stores as records of its own kind. */
 export const SAVE_KNOWN_TYPES = Object.keys(KNOWN_DICTIONARIES);
 
+/** The service's own type `<host>:<name>` (`shop.example:gift-card`): a
+ *  type by the rules of the packet with a colon in it. The app stores such
+ *  a record in the general form, and the service can ask for it back with
+ *  a data request (protocol § 4.6). */
+export function isOwnType(value: unknown): value is string {
+  return typeof value === 'string' && value.includes(':') && value.length <= SAVE_LIMITS.type && TYPE_RE.test(value);
+}
+
+/** A field name for a program by the rules of the packet (`key`). */
+export function isFieldKey(value: unknown): value is string {
+  return typeof value === 'string' && value.length <= SAVE_LIMITS.fieldKey && KEY_RE.test(value);
+}
+
 /** The host of the sending site: `site` without the path, lower-cased. */
 function senderHost(site: string): string {
   return site.split('/')[0].toLowerCase();
@@ -242,6 +255,46 @@ export function checkRecordShape(raw: unknown, at: string, bad: Refusal): { type
     fields.push(checked);
   });
   return { type, fields };
+}
+
+/**
+ * The one record of a packet the app sends back on a data request for the
+ * service's own type (protocol § 4.6): `text` is a packet with exactly one
+ * record of the type `kind`. `keys` is the request set: with names in it
+ * only the fields with these `key` names are kept, an empty set keeps
+ * every field. `bad` makes the refusal: not a packet, not one record,
+ * another type, nothing left of the fields. Not a part of the public API.
+ */
+export function returnedRecord(text: string, kind: string, keys: readonly string[], bad: Refusal): SaveRecord {
+  if (Buffer.byteLength(text, 'utf8') > SAVE_LIMITS.packetBytes) throw bad('the packet is too large');
+  let root: unknown;
+  try {
+    root = JSON.parse(text);
+  } catch {
+    throw bad('the text is not JSON');
+  }
+  if (!isObject(root) || root.v !== SAVE_PACKET_VERSION) throw bad('the text is not a packet');
+  const records = root.records;
+  if (!Array.isArray(records) || records.length !== 1) throw bad('the packet must hold exactly one record');
+  const raw = records[0] as Record<string, unknown>;
+  const { type } = checkRecordShape(raw, 'record', bad);
+  if (type !== kind) throw bad('the record is of another type');
+  const fields = (raw.fields as Record<string, unknown>[])
+    .filter((field) => keys.length === 0 || (typeof field.key === 'string' && keys.includes(field.key)))
+    .map((field) => ({
+      ...(field.key != null ? { key: field.key as string } : {}),
+      name: field.name as string,
+      value: field.value as string,
+      ...(field.type != null ? { type: field.type as SaveFieldKind } : {}),
+    }));
+  if (fields.length === 0) throw bad('the record has none of the requested fields');
+  return {
+    type,
+    typeName: raw.typeName as string,
+    ...(raw.title != null ? { title: raw.title as string } : {}),
+    ...(raw.description ? { description: raw.description as string } : {}),
+    fields,
+  };
 }
 
 function checkRecord(raw: unknown, site: string, at: string): void {

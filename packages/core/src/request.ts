@@ -31,6 +31,15 @@
 //   text, meta.data {target, v, sid} without kind) from the request sender
 //   while in challenged moves it to cancelled, reply 204.
 //
+// The service's own record (a draft): `kind` may be the service's own type
+// `<host>:<name>`, the `type` of a record it gave to the vault (§ 4.8). The
+// app then offers only the records this site saved under this type and
+// sends one back as a packet with that one record, in the form the service
+// gave it in. `fields` names the `key`s wanted; without it the whole
+// record comes. On filled the page gets `record` and, for the fields that
+// have a `key`, the same values by key in `values`. The mask of the test
+// mode does not apply: this is the service's own data.
+//
 // There is no access list here: such a form usually lives on a page
 // without sign-in (card payment, registration), any address may hand over
 // a record. The values live only in the store until the first poll that
@@ -53,6 +62,7 @@ import type { IdentityKeys } from './crypto/identity.js';
 import { type Lang, type Messages, mergeMessages } from './i18n.js';
 import { DEFAULT_SID_TTL_MS, LoginError, codeMatches, generateCode, reportState, wrongCode } from './login.js';
 import { SK_LOGIN_VERSION, type Service, type ServiceOptions, resolveService } from './payload.js';
+import { SAVE_LIMITS, type SaveRecord, isFieldKey, isOwnType, returnedRecord } from './save.js';
 import { type Change, MemorySidStore, type SidEntry, type SidStore, changeEntry } from './store.js';
 
 /** Secret Keeper dispatcher page for data requests: universal link. */
@@ -93,11 +103,40 @@ export function requestFields(kind: Kind, asked?: unknown): string[] | undefined
   return dictionary.filter((key) => asked.includes(key));
 }
 
+/**
+ * The request set for the service's own type: the `key` names of the
+ * fields wanted, in the order given, without repeats. No list and an empty
+ * list both mean the whole record, its fields without a `key` included.
+ * `undefined` when `asked` is not a list of names by the rules of a packet
+ * `key` or holds more names than a record has fields: the app refuses such
+ * a link.
+ */
+export function ownTypeFields(asked?: unknown): string[] | undefined {
+  if (asked === undefined) return [];
+  if (!Array.isArray(asked) || !asked.every(isFieldKey)) return undefined;
+  const set = [...new Set(asked as string[])];
+  return set.length > SAVE_LIMITS.fields ? undefined : set;
+}
+
+/**
+ * The request set for any `kind` a link may carry: a record type of the
+ * protocol dictionary (`requestFields`) or the service's own type
+ * (`ownTypeFields`). `undefined` for a kind that is neither, or for a
+ * list the kind does not allow.
+ */
+export function requestSet(kind: unknown, asked?: unknown): string[] | undefined {
+  if (isKind(kind)) return requestFields(kind, asked);
+  if (isOwnType(kind)) return ownTypeFields(asked);
+  return undefined;
+}
+
 export type DataRequestState = 'new' | 'challenged' | 'filled' | 'cancelled' | 'used';
 
 export interface DataPending extends SidEntry {
-  kind: Kind;
-  /** The request set: the keys the app may send, in dictionary order. */
+  /** A record type of the protocol dictionary (`Kind`) or the service's own type. */
+  kind: string;
+  /** The request set: the keys the app may send, in dictionary order; for
+   *  the service's own type the `key` names wanted, empty for the whole record. */
   fields: string[];
   /** The page session that opened the request: only it receives the values. */
   owner: string;
@@ -113,6 +152,8 @@ export interface DataPending extends SidEntry {
   codeAttempts: number;
   /** Field values after step 3 (state filled), until the first poll. */
   values?: Record<string, string>;
+  /** The record the app sent back (the service's own type), with the same lifetime. */
+  record?: SaveRecord;
   /** The app sent the values masked (test mode): they are not real data. */
   masked?: boolean;
   filledAt?: number;
@@ -161,7 +202,7 @@ export interface DataStateEvent {
 
 export interface DataRequestInit {
   sid: string;
-  kind: Kind;
+  kind: string;
   /** The request set: what the app will show on its consent screen. */
   fields: string[];
   payloadUrl: string;
@@ -178,7 +219,7 @@ export type DataReply = { kind: 'challenge'; armored: string } | { kind: 'filled
 export type DataRequestPoll =
   | { state: 'new' | 'challenged'; expiresInMs: number }
   | { state: 'cancelled' | 'expired' }
-  | { state: 'filled'; values: Record<string, string>; sender: string; filledAt: number; masked?: true };
+  | { state: 'filled'; values: Record<string, string>; record?: SaveRecord; sender: string; filledAt: number; masked?: true };
 
 /** Owner key from a session token: the token itself never sits in the store. */
 export function ownerKey(sessionToken: string): string {
@@ -225,18 +266,30 @@ export class SkDataRequest {
    *  the service's lines about this request (what the data is for: the
    *  shop, the amount, the order), ready to show: the app puts them on its
    *  consent screen as they are, before the browser context (challenge
-   *  v2; a build that asks for v1 shows none). */
+   *  v2; a build that asks for v1 shows none).
+   *
+   *  `kind` may also be the service's own type (`shop.example:gift-card`,
+   *  the `type` of a record it gave to the vault): the app sends back a
+   *  record this site saved under that type. `fields` then names the
+   *  `key`s wanted; without it the whole record comes. */
   async init(
-    kind: Kind,
+    kind: Kind | string,
     owner: string,
     ctx?: RequestContext,
     fields?: readonly string[],
     items?: readonly ContextItem[],
   ): Promise<DataRequestInit> {
-    const set = requestFields(kind, fields);
+    if (!isKind(kind) && !isOwnType(kind)) {
+      throw new Error(
+        `sk-login: \`kind\` must be one of ${KIND_IDS.join(', ')} or the service's own type <host>:<name>, got ${JSON.stringify(kind)}`,
+      );
+    }
+    const set = requestSet(kind, fields);
     if (!set) {
       throw new Error(
-        `sk-login: \`fields\` must be a list of keys from the ${kind} dictionary (${KINDS[kind].join(', ')}), got ${JSON.stringify(fields)}`,
+        isKind(kind)
+          ? `sk-login: \`fields\` must be a list of keys from the ${kind} dictionary (${KINDS[kind].join(', ')}), got ${JSON.stringify(fields)}`
+          : `sk-login: \`fields\` must be a list of at most ${SAVE_LIMITS.fields} field keys (latin letters, digits and . - _), got ${JSON.stringify(fields)}`,
       );
     }
     const sid = randomBytes(24).toString('base64url');
@@ -359,10 +412,16 @@ export class SkDataRequest {
       }
       if (!codeMatches(entry.code, meta.code ?? '')) return wrongCode(entry);
       // Malformed data does not burn the code: the app may send it again.
-      const values = parseValues(text, entry.fields, texts);
+      if (isKind(entry.kind)) {
+        entry.values = parseValues(text, entry.fields, texts);
+      } else {
+        // The service's own type: a packet with the one record. What is
+        // wrong with it never reaches the error text.
+        entry.record = returnedRecord(text, entry.kind, entry.fields, () => new LoginError(400, 'kind-mismatch', texts.kindMismatch));
+        entry.values = Object.fromEntries(entry.record.fields.filter((f) => f.key !== undefined).map((f) => [f.key, f.value]));
+      }
       entry.code = undefined;
       entry.state = 'filled';
-      entry.values = values;
       // The app says so itself: by `mode=test` in the link or for a demo host
       // it knows. The page learns that the values are not real data.
       entry.masked = meta.masked || undefined;
@@ -384,8 +443,15 @@ export class SkDataRequest {
     if (entry.state === 'filled') {
       // Nothing changes a filled request but the poll that takes it.
       if (!(await this.store.delete(sid, entry.rev))) return { state: 'expired' };
-      const { values, sender, filledAt, masked } = entry;
-      return { state: 'filled', values: values!, sender: sender!, filledAt: filledAt!, ...(masked ? { masked: true as const } : {}) };
+      const { values, record, sender, filledAt, masked } = entry;
+      return {
+        state: 'filled',
+        values: values!,
+        ...(record ? { record } : {}),
+        sender: sender!,
+        filledAt: filledAt!,
+        ...(masked ? { masked: true as const } : {}),
+      };
     }
     if (entry.state === 'cancelled') return { state: 'cancelled' };
     return { state: entry.state, expiresInMs: entry.expiresAt - this.now() };

@@ -1,0 +1,516 @@
+{
+  "site": "shop.example",
+  "kind": "shop.example:gift-card",
+  "record": {
+    "kind": "site-data",
+    "title": "Карта на 3000 ₽",
+    "fields": {
+      "source": "shop.example",
+      "type": "shop.example:gift-card",
+      "typeName": "Подарочная карта",
+      "description": "Назовите код на кассе. Карта действует до 31.12.2027.",
+      "custom-1": "4400 1234",
+      "custom-2": "7QX9-2MLD",
+      "custom-3": "Не суммируется\nс другими картами",
+      "custom-4": "0000"
+    },
+    "fieldOptions": {
+      "custom-1": {
+        "label": "Номер",
+        "type": "text",
+        "key": "number"
+      },
+      "custom-2": {
+        "label": "Код",
+        "type": "secret",
+        "key": "code"
+      },
+      "custom-3": {
+        "label": "Условия",
+        "type": "multiline"
+      },
+      "custom-4": {
+        "label": "PIN",
+        "type": "secret",
+        "key": "pin"
+      }
+    }
+  },
+  "links": [
+    {
+      "note": "запись целиком: параметра fields нет",
+      "link": "https://secretkeeper.net/request?v=1&sid=vector-request-sid-0001&site=shop.example&address=sk13vzkd7cfap59hdsvpy53ln5mc7cek9g9ca252vpj7tj7u7x3m38q4artu8&kind=shop.example:gift-card",
+      "kind": "shop.example:gift-card",
+      "fields": []
+    },
+    {
+      "note": "форма sk://, двоеточие закодировано",
+      "link": "sk://request?v=1&sid=vector-request-sid-0001&site=shop.example&address=sk13vzkd7cfap59hdsvpy53ln5mc7cek9g9ca252vpj7tj7u7x3m38q4artu8&kind=shop.example%3Agift-card",
+      "kind": "shop.example:gift-card",
+      "fields": []
+    },
+    {
+      "note": "пустой fields - тоже запись целиком",
+      "link": "https://secretkeeper.net/request?v=1&sid=vector-request-sid-0001&site=shop.example&address=sk13vzkd7cfap59hdsvpy53ln5mc7cek9g9ca252vpj7tj7u7x3m38q4artu8&kind=shop.example:gift-card&fields=",
+      "kind": "shop.example:gift-card",
+      "fields": []
+    },
+    {
+      "note": "состав: имена key в порядке ссылки",
+      "link": "https://secretkeeper.net/request?v=1&sid=vector-request-sid-0001&site=shop.example&address=sk13vzkd7cfap59hdsvpy53ln5mc7cek9g9ca252vpj7tj7u7x3m38q4artu8&kind=shop.example:gift-card&fields=code,number",
+      "kind": "shop.example:gift-card",
+      "fields": [
+        "code",
+        "number"
+      ]
+    },
+    {
+      "note": "повтор имени снимается",
+      "link": "https://secretkeeper.net/request?v=1&sid=vector-request-sid-0001&site=shop.example&address=sk13vzkd7cfap59hdsvpy53ln5mc7cek9g9ca252vpj7tj7u7x3m38q4artu8&kind=shop.example:gift-card&fields=code,number,code",
+      "kind": "shop.example:gift-card",
+      "fields": [
+        "code",
+        "number"
+      ]
+    },
+    {
+      "note": "ровно 30 имён",
+      "link": "https://secretkeeper.net/request?v=1&sid=vector-request-sid-0001&site=shop.example&address=sk13vzkd7cfap59hdsvpy53ln5mc7cek9g9ca252vpj7tj7u7x3m38q4artu8&kind=shop.example:gift-card&fields=k0,k1,k2,k3,k4,k5,k6,k7,k8,k9,k10,k11,k12,k13,k14,k15,k16,k17,k18,k19,k20,k21,k22,k23,k24,k25,k26,k27,k28,k29",
+      "kind": "shop.example:gift-card",
+      "fields": [
+        "k0",
+        "k1",
+        "k2",
+        "k3",
+        "k4",
+        "k5",
+        "k6",
+        "k7",
+        "k8",
+        "k9",
+        "k10",
+        "k11",
+        "k12",
+        "k13",
+        "k14",
+        "k15",
+        "k16",
+        "k17",
+        "k18",
+        "k19",
+        "k20",
+        "k21",
+        "k22",
+        "k23",
+        "k24",
+        "k25",
+        "k26",
+        "k27",
+        "k28",
+        "k29"
+      ]
+    },
+    {
+      "note": "тестовый режим: запись уходит как есть, маски нет",
+      "link": "https://secretkeeper.net/request?v=1&sid=vector-request-sid-0001&site=shop.example&address=sk13vzkd7cfap59hdsvpy53ln5mc7cek9g9ca252vpj7tj7u7x3m38q4artu8&kind=shop.example:gift-card&mode=test",
+      "kind": "shop.example:gift-card",
+      "fields": [],
+      "masked": false
+    },
+    {
+      "note": "сайт с путём приложения",
+      "link": "https://secretkeeper.net/request?v=1&sid=vector-request-sid-0001&site=example.com/my_app&address=sk13vzkd7cfap59hdsvpy53ln5mc7cek9g9ca252vpj7tj7u7x3m38q4artu8&kind=example.com:pass",
+      "site": "example.com/my_app",
+      "kind": "example.com:pass",
+      "fields": []
+    },
+    {
+      "note": "имя в fields не по форме key",
+      "link": "https://secretkeeper.net/request?v=1&sid=vector-request-sid-0001&site=shop.example&address=sk13vzkd7cfap59hdsvpy53ln5mc7cek9g9ca252vpj7tj7u7x3m38q4artu8&kind=shop.example:gift-card&fields=a%20b",
+      "unsupported": true
+    },
+    {
+      "note": "пустое имя в fields",
+      "link": "https://secretkeeper.net/request?v=1&sid=vector-request-sid-0001&site=shop.example&address=sk13vzkd7cfap59hdsvpy53ln5mc7cek9g9ca252vpj7tj7u7x3m38q4artu8&kind=shop.example:gift-card&fields=code,",
+      "unsupported": true
+    },
+    {
+      "note": "имя длиннее 60",
+      "link": "https://secretkeeper.net/request?v=1&sid=vector-request-sid-0001&site=shop.example&address=sk13vzkd7cfap59hdsvpy53ln5mc7cek9g9ca252vpj7tj7u7x3m38q4artu8&kind=shop.example:gift-card&fields=kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk",
+      "unsupported": true
+    },
+    {
+      "note": "имён больше 30",
+      "link": "https://secretkeeper.net/request?v=1&sid=vector-request-sid-0001&site=shop.example&address=sk13vzkd7cfap59hdsvpy53ln5mc7cek9g9ca252vpj7tj7u7x3m38q4artu8&kind=shop.example:gift-card&fields=k0,k1,k2,k3,k4,k5,k6,k7,k8,k9,k10,k11,k12,k13,k14,k15,k16,k17,k18,k19,k20,k21,k22,k23,k24,k25,k26,k27,k28,k29,k30",
+      "unsupported": true
+    },
+    {
+      "note": "тип с заглавной буквой",
+      "link": "https://secretkeeper.net/request?v=1&sid=vector-request-sid-0001&site=shop.example&address=sk13vzkd7cfap59hdsvpy53ln5mc7cek9g9ca252vpj7tj7u7x3m38q4artu8&kind=Shop.example:gift-card",
+      "unsupported": true
+    },
+    {
+      "note": "тип начинается с двоеточия",
+      "link": "https://secretkeeper.net/request?v=1&sid=vector-request-sid-0001&site=shop.example&address=sk13vzkd7cfap59hdsvpy53ln5mc7cek9g9ca252vpj7tj7u7x3m38q4artu8&kind=:gift-card",
+      "unsupported": true
+    },
+    {
+      "note": "тип длиннее 100",
+      "link": "https://secretkeeper.net/request?v=1&sid=vector-request-sid-0001&site=shop.example&address=sk13vzkd7cfap59hdsvpy53ln5mc7cek9g9ca252vpj7tj7u7x3m38q4artu8&kind=shop.example:tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt",
+      "unsupported": true
+    },
+    {
+      "note": "тип без двоеточия, которого словарь протокола не знает",
+      "link": "https://secretkeeper.net/request?v=1&sid=vector-request-sid-0001&site=shop.example&address=sk13vzkd7cfap59hdsvpy53ln5mc7cek9g9ca252vpj7tj7u7x3m38q4artu8&kind=gift-card",
+      "unsupported": true
+    }
+  ],
+  "matches": [
+    {
+      "note": "запись этого сайта и этого типа",
+      "request": {
+        "site": "shop.example",
+        "kind": "shop.example:gift-card"
+      },
+      "match": true
+    },
+    {
+      "note": "то же имя типа у записи другого сайта",
+      "request": {
+        "site": "shop.example",
+        "kind": "shop.example:gift-card"
+      },
+      "source": "evil.example",
+      "match": false
+    },
+    {
+      "note": "другой тип того же сайта",
+      "request": {
+        "site": "shop.example",
+        "kind": "shop.example:pass"
+      },
+      "match": false
+    },
+    {
+      "note": "запись приложения под путём, просит корень хоста",
+      "request": {
+        "site": "host.example",
+        "kind": "shop.example:gift-card"
+      },
+      "source": "host.example/shop-a",
+      "match": false
+    },
+    {
+      "note": "запись корня хоста, просит приложение под путём",
+      "request": {
+        "site": "host.example/shop-a",
+        "kind": "shop.example:gift-card"
+      },
+      "source": "host.example",
+      "match": false
+    },
+    {
+      "note": "соседнее приложение того же хоста",
+      "request": {
+        "site": "host.example/shop-b",
+        "kind": "shop.example:gift-card"
+      },
+      "source": "host.example/shop-a",
+      "match": false
+    },
+    {
+      "note": "путь длиннее",
+      "request": {
+        "site": "host.example/shop-a/admin",
+        "kind": "shop.example:gift-card"
+      },
+      "source": "host.example/shop-a",
+      "match": false
+    },
+    {
+      "note": "тот же путь",
+      "request": {
+        "site": "host.example/shop-a",
+        "kind": "shop.example:gift-card"
+      },
+      "source": "host.example/shop-a",
+      "match": true
+    },
+    {
+      "note": "поддомен",
+      "request": {
+        "site": "sub.shop.example",
+        "kind": "shop.example:gift-card"
+      },
+      "match": false
+    },
+    {
+      "note": "хост сайта в начале чужого",
+      "request": {
+        "site": "shop.example.evil.example",
+        "kind": "shop.example:gift-card"
+      },
+      "match": false
+    },
+    {
+      "note": "хост с тем же хвостом",
+      "request": {
+        "site": "evilshop.example",
+        "kind": "shop.example:gift-card"
+      },
+      "match": false
+    },
+    {
+      "note": "регистр пути значим",
+      "request": {
+        "site": "host.example/Shop-A",
+        "kind": "shop.example:gift-card"
+      },
+      "source": "host.example/shop-a",
+      "match": false
+    }
+  ],
+  "returns": [
+    {
+      "note": "запись целиком: все поля, с key и без",
+      "fields": [],
+      "packet": "{\"v\":1,\"records\":[{\"type\":\"shop.example:gift-card\",\"typeName\":\"Подарочная карта\",\"title\":\"Карта на 3000 ₽\",\"description\":\"Назовите код на кассе. Карта действует до 31.12.2027.\",\"fields\":[{\"key\":\"number\",\"name\":\"Номер\",\"value\":\"4400 1234\"},{\"key\":\"code\",\"name\":\"Код\",\"value\":\"7QX9-2MLD\",\"type\":\"secret\"},{\"name\":\"Условия\",\"value\":\"Не суммируется\\nс другими картами\",\"type\":\"multiline\"},{\"key\":\"pin\",\"name\":\"PIN\",\"value\":\"0000\",\"type\":\"secret\"}]}]}"
+    },
+    {
+      "note": "состав: названные key в порядке записи, поле без key не уходит",
+      "fields": [
+        "code",
+        "number"
+      ],
+      "packet": "{\"v\":1,\"records\":[{\"type\":\"shop.example:gift-card\",\"typeName\":\"Подарочная карта\",\"title\":\"Карта на 3000 ₽\",\"description\":\"Назовите код на кассе. Карта действует до 31.12.2027.\",\"fields\":[{\"key\":\"number\",\"name\":\"Номер\",\"value\":\"4400 1234\"},{\"key\":\"code\",\"name\":\"Код\",\"value\":\"7QX9-2MLD\",\"type\":\"secret\"}]}]}"
+    },
+    {
+      "note": "имени из состава в записи нет: оно просто не уходит",
+      "fields": [
+        "number",
+        "serial"
+      ],
+      "packet": "{\"v\":1,\"records\":[{\"type\":\"shop.example:gift-card\",\"typeName\":\"Подарочная карта\",\"title\":\"Карта на 3000 ₽\",\"description\":\"Назовите код на кассе. Карта действует до 31.12.2027.\",\"fields\":[{\"key\":\"number\",\"name\":\"Номер\",\"value\":\"4400 1234\"}]}]}",
+      "missing": [
+        "serial"
+      ]
+    },
+    {
+      "note": "ни одного поля из состава: отправлять нечего",
+      "fields": [
+        "serial"
+      ],
+      "packet": null,
+      "missing": [
+        "serial"
+      ]
+    },
+    {
+      "note": "название изменил пользователь: уходит текущее",
+      "fields": [],
+      "title": "Маме на день рождения",
+      "packet": "{\"v\":1,\"records\":[{\"type\":\"shop.example:gift-card\",\"typeName\":\"Подарочная карта\",\"title\":\"Маме на день рождения\",\"description\":\"Назовите код на кассе. Карта действует до 31.12.2027.\",\"fields\":[{\"key\":\"number\",\"name\":\"Номер\",\"value\":\"4400 1234\"},{\"key\":\"code\",\"name\":\"Код\",\"value\":\"7QX9-2MLD\",\"type\":\"secret\"},{\"name\":\"Условия\",\"value\":\"Не суммируется\\nс другими картами\",\"type\":\"multiline\"},{\"key\":\"pin\",\"name\":\"PIN\",\"value\":\"0000\",\"type\":\"secret\"}]}]}"
+    },
+    {
+      "note": "название длиннее 100: title не пишется",
+      "fields": [],
+      "title": "ттттттттттттттттттттттттттттттттттттттттттттттттттттттттттттттттттттттттттттттттттттттттттттттттттттт",
+      "packet": "{\"v\":1,\"records\":[{\"type\":\"shop.example:gift-card\",\"typeName\":\"Подарочная карта\",\"description\":\"Назовите код на кассе. Карта действует до 31.12.2027.\",\"fields\":[{\"key\":\"number\",\"name\":\"Номер\",\"value\":\"4400 1234\"},{\"key\":\"code\",\"name\":\"Код\",\"value\":\"7QX9-2MLD\",\"type\":\"secret\"},{\"name\":\"Условия\",\"value\":\"Не суммируется\\nс другими картами\",\"type\":\"multiline\"},{\"key\":\"pin\",\"name\":\"PIN\",\"value\":\"0000\",\"type\":\"secret\"}]}]}"
+    }
+  ],
+  "server": [
+    {
+      "note": "запись целиком",
+      "kind": "shop.example:gift-card",
+      "fields": [],
+      "text": "{\"v\":1,\"records\":[{\"type\":\"shop.example:gift-card\",\"typeName\":\"Подарочная карта\",\"title\":\"Карта на 3000 ₽\",\"description\":\"Назовите код на кассе. Карта действует до 31.12.2027.\",\"fields\":[{\"key\":\"number\",\"name\":\"Номер\",\"value\":\"4400 1234\"},{\"key\":\"code\",\"name\":\"Код\",\"value\":\"7QX9-2MLD\",\"type\":\"secret\"},{\"name\":\"Условия\",\"value\":\"Не суммируется\\nс другими картами\",\"type\":\"multiline\"},{\"key\":\"pin\",\"name\":\"PIN\",\"value\":\"0000\",\"type\":\"secret\"}]}]}",
+      "record": {
+        "type": "shop.example:gift-card",
+        "typeName": "Подарочная карта",
+        "title": "Карта на 3000 ₽",
+        "description": "Назовите код на кассе. Карта действует до 31.12.2027.",
+        "fields": [
+          {
+            "key": "number",
+            "name": "Номер",
+            "value": "4400 1234"
+          },
+          {
+            "key": "code",
+            "name": "Код",
+            "value": "7QX9-2MLD",
+            "type": "secret"
+          },
+          {
+            "name": "Условия",
+            "value": "Не суммируется\nс другими картами",
+            "type": "multiline"
+          },
+          {
+            "key": "pin",
+            "name": "PIN",
+            "value": "0000",
+            "type": "secret"
+          }
+        ]
+      }
+    },
+    {
+      "note": "состав: приложение прислало названное",
+      "kind": "shop.example:gift-card",
+      "fields": [
+        "code",
+        "number"
+      ],
+      "text": "{\"v\":1,\"records\":[{\"type\":\"shop.example:gift-card\",\"typeName\":\"Подарочная карта\",\"title\":\"Карта на 3000 ₽\",\"description\":\"Назовите код на кассе. Карта действует до 31.12.2027.\",\"fields\":[{\"key\":\"number\",\"name\":\"Номер\",\"value\":\"4400 1234\"},{\"key\":\"code\",\"name\":\"Код\",\"value\":\"7QX9-2MLD\",\"type\":\"secret\"}]}]}",
+      "record": {
+        "type": "shop.example:gift-card",
+        "typeName": "Подарочная карта",
+        "title": "Карта на 3000 ₽",
+        "description": "Назовите код на кассе. Карта действует до 31.12.2027.",
+        "fields": [
+          {
+            "key": "number",
+            "name": "Номер",
+            "value": "4400 1234"
+          },
+          {
+            "key": "code",
+            "name": "Код",
+            "value": "7QX9-2MLD",
+            "type": "secret"
+          }
+        ]
+      }
+    },
+    {
+      "note": "состав применяется: лишние поля отбрасываются",
+      "kind": "shop.example:gift-card",
+      "fields": [
+        "code"
+      ],
+      "text": "{\"v\":1,\"records\":[{\"type\":\"shop.example:gift-card\",\"typeName\":\"Подарочная карта\",\"title\":\"Карта на 3000 ₽\",\"description\":\"Назовите код на кассе. Карта действует до 31.12.2027.\",\"fields\":[{\"key\":\"number\",\"name\":\"Номер\",\"value\":\"4400 1234\"},{\"key\":\"code\",\"name\":\"Код\",\"value\":\"7QX9-2MLD\",\"type\":\"secret\"},{\"name\":\"Условия\",\"value\":\"Не суммируется\\nс другими картами\",\"type\":\"multiline\"},{\"key\":\"pin\",\"name\":\"PIN\",\"value\":\"0000\",\"type\":\"secret\"}]}]}",
+      "record": {
+        "type": "shop.example:gift-card",
+        "typeName": "Подарочная карта",
+        "title": "Карта на 3000 ₽",
+        "description": "Назовите код на кассе. Карта действует до 31.12.2027.",
+        "fields": [
+          {
+            "key": "code",
+            "name": "Код",
+            "value": "7QX9-2MLD",
+            "type": "secret"
+          }
+        ]
+      }
+    },
+    {
+      "note": "имени из состава в записи нет",
+      "kind": "shop.example:gift-card",
+      "fields": [
+        "number",
+        "serial"
+      ],
+      "text": "{\"v\":1,\"records\":[{\"type\":\"shop.example:gift-card\",\"typeName\":\"Подарочная карта\",\"title\":\"Карта на 3000 ₽\",\"description\":\"Назовите код на кассе. Карта действует до 31.12.2027.\",\"fields\":[{\"key\":\"number\",\"name\":\"Номер\",\"value\":\"4400 1234\"}]}]}",
+      "record": {
+        "type": "shop.example:gift-card",
+        "typeName": "Подарочная карта",
+        "title": "Карта на 3000 ₽",
+        "description": "Назовите код на кассе. Карта действует до 31.12.2027.",
+        "fields": [
+          {
+            "key": "number",
+            "name": "Номер",
+            "value": "4400 1234"
+          }
+        ]
+      }
+    },
+    {
+      "note": "после применения состава полей не осталось",
+      "kind": "shop.example:gift-card",
+      "fields": [
+        "serial"
+      ],
+      "text": "{\"v\":1,\"records\":[{\"type\":\"shop.example:gift-card\",\"typeName\":\"Подарочная карта\",\"title\":\"Карта на 3000 ₽\",\"description\":\"Назовите код на кассе. Карта действует до 31.12.2027.\",\"fields\":[{\"key\":\"number\",\"name\":\"Номер\",\"value\":\"4400 1234\"},{\"key\":\"code\",\"name\":\"Код\",\"value\":\"7QX9-2MLD\",\"type\":\"secret\"},{\"name\":\"Условия\",\"value\":\"Не суммируется\\nс другими картами\",\"type\":\"multiline\"},{\"key\":\"pin\",\"name\":\"PIN\",\"value\":\"0000\",\"type\":\"secret\"}]}]}",
+      "error": "kind-mismatch"
+    },
+    {
+      "note": "две записи",
+      "kind": "shop.example:gift-card",
+      "fields": [],
+      "text": "{\"v\":1,\"records\":[{\"type\":\"shop.example:gift-card\",\"typeName\":\"Подарочная карта\",\"title\":\"Карта на 3000 ₽\",\"description\":\"Назовите код на кассе. Карта действует до 31.12.2027.\",\"fields\":[{\"key\":\"number\",\"name\":\"Номер\",\"value\":\"4400 1234\"},{\"key\":\"code\",\"name\":\"Код\",\"value\":\"7QX9-2MLD\",\"type\":\"secret\"},{\"name\":\"Условия\",\"value\":\"Не суммируется\\nс другими картами\",\"type\":\"multiline\"},{\"key\":\"pin\",\"name\":\"PIN\",\"value\":\"0000\",\"type\":\"secret\"}]},{\"type\":\"shop.example:gift-card\",\"typeName\":\"Подарочная карта\",\"title\":\"Карта на 3000 ₽\",\"description\":\"Назовите код на кассе. Карта действует до 31.12.2027.\",\"fields\":[{\"key\":\"number\",\"name\":\"Номер\",\"value\":\"4400 1234\"},{\"key\":\"code\",\"name\":\"Код\",\"value\":\"7QX9-2MLD\",\"type\":\"secret\"},{\"name\":\"Условия\",\"value\":\"Не суммируется\\nс другими картами\",\"type\":\"multiline\"},{\"key\":\"pin\",\"name\":\"PIN\",\"value\":\"0000\",\"type\":\"secret\"}]}]}",
+      "error": "kind-mismatch"
+    },
+    {
+      "note": "запись другого типа",
+      "kind": "shop.example:gift-card",
+      "fields": [],
+      "text": "{\"v\":1,\"records\":[{\"type\":\"shop.example:pass\",\"typeName\":\"Подарочная карта\",\"title\":\"Карта на 3000 ₽\",\"description\":\"Назовите код на кассе. Карта действует до 31.12.2027.\",\"fields\":[{\"key\":\"number\",\"name\":\"Номер\",\"value\":\"4400 1234\"},{\"key\":\"code\",\"name\":\"Код\",\"value\":\"7QX9-2MLD\",\"type\":\"secret\"},{\"name\":\"Условия\",\"value\":\"Не суммируется\\nс другими картами\",\"type\":\"multiline\"},{\"key\":\"pin\",\"name\":\"PIN\",\"value\":\"0000\",\"type\":\"secret\"}]}]}",
+      "error": "kind-mismatch"
+    },
+    {
+      "note": "запись известного типа",
+      "kind": "shop.example:gift-card",
+      "fields": [],
+      "text": "{\"v\":1,\"records\":[{\"type\":\"login-password\",\"typeName\":\"Пароль\",\"fields\":[{\"key\":\"password\",\"name\":\"Пароль\",\"value\":\"p\"}]}]}",
+      "error": "kind-mismatch"
+    },
+    {
+      "note": "объект значений словаря вместо пакета",
+      "kind": "shop.example:gift-card",
+      "fields": [],
+      "text": "{\"number\":\"4400 1234\"}",
+      "error": "kind-mismatch"
+    },
+    {
+      "note": "версия пакета из будущего",
+      "kind": "shop.example:gift-card",
+      "fields": [],
+      "text": "{\"v\":2,\"records\":[{\"type\":\"shop.example:gift-card\",\"typeName\":\"Подарочная карта\",\"title\":\"Карта на 3000 ₽\",\"description\":\"Назовите код на кассе. Карта действует до 31.12.2027.\",\"fields\":[{\"key\":\"number\",\"name\":\"Номер\",\"value\":\"4400 1234\"},{\"key\":\"code\",\"name\":\"Код\",\"value\":\"7QX9-2MLD\",\"type\":\"secret\"},{\"name\":\"Условия\",\"value\":\"Не суммируется\\nс другими картами\",\"type\":\"multiline\"},{\"key\":\"pin\",\"name\":\"PIN\",\"value\":\"0000\",\"type\":\"secret\"}]}]}",
+      "error": "kind-mismatch"
+    },
+    {
+      "note": "запись не по форме пакета: пустое значение",
+      "kind": "shop.example:gift-card",
+      "fields": [],
+      "text": "{\"v\":1,\"records\":[{\"type\":\"shop.example:gift-card\",\"typeName\":\"Подарочная карта\",\"title\":\"Карта на 3000 ₽\",\"description\":\"Назовите код на кассе. Карта действует до 31.12.2027.\",\"fields\":[{\"name\":\"A\",\"value\":\"\"}]}]}",
+      "error": "kind-mismatch"
+    },
+    {
+      "note": "пустой text",
+      "kind": "shop.example:gift-card",
+      "fields": [],
+      "text": "",
+      "error": "kind-mismatch"
+    }
+  ],
+  "exchange": {
+    "site": "shop.example",
+    "sid": "vector-request-sid-0001",
+    "kind": "shop.example:gift-card",
+    "server_address": "sk13vzkd7cfap59hdsvpy53ln5mc7cek9g9ca252vpj7tj7u7x3m38q4artu8",
+    "app_address": "sk19ljhmg68e43yx9fgm2k9lwefquc0la5y4lzvlshdjzv47kxt8d6q4u3e7f",
+    "app_x25519_private_hex": "0000000000000000000000000000000000000000000000000000000000000040",
+    "challenge": {
+      "armor": "-----BEGIN SECRET MESSAGE V1-----\nAosFZvsJ6GhbtgwJKR/Om8exmxUFx1VFMDLy5e540dxOrYxIwmdlrqetxTYolgXBq+qVBQCT29IYyWq9JIGgNWUDECnUvavvS5bH9VMFQPaABQINOxtenT5tHE3g03DWkGCJXrluZcYJvZaFvZgyLdfnECnUvavvS5bH9VMFQPaABQINOxtenT5tHE3g03DWkGCJXrluZcYJvZaFvZgyLdfne2rFUINEzI7Os4MX/IDLaRMhu4rOATv/GXC0bhr2Z72YsLY62LZ/ZayD2VR/NhOXAAAAAAAAAAAAAAAAAAAAAAAAAAAAAFwBRe4hM+R46ax1oFxrBkPnRqHFxQY1x4COrXdqmHPk7T3z5KL9FXaBz87f0437SOifA2H8lh1SgdBiYjU2kk0StZznfjNieVc7BmQcBE8JZO6HindDhMkA9rGNew8CC2hfxSHJVA9m2qyg3yGGd/RiTxFPF0xamXlbui65+zGecA0llnrXBiZIZioXIb9kdTKf+itZJMw3D4sExAHBXI39czM6zSRrG3rx+LKv+X2vwMxM50ckys+kcTViCrHCMjW9Hota2r+rRyPo80Pv/QqkPPYH8BeuYyhmnu89V0UwwmR5qciCysjO45OuiCpxkUfhcdQciCecnRB4yDriv7PfAaYr3FQynyC/4Lto7o1yWlToYBfjXfzkvxFnUbuKbrHJFG+2M8sdHcU6tUz3R+C+6AmbgMUhCDh7V+hG4i4iC1bp2/etGCpYwkRXS8wYWRG+64SP/iEGRDwrE1/VgLMo6D3Rz1kvw9A4ptqGptdqU9Hl3Q0D+g==\n-----END SECRET MESSAGE V1-----",
+      "meta": "{\"type\":\"sk-data-challenge\",\"data\":{\"target\":\"shop.example\",\"v\":1,\"sid\":\"vector-request-sid-0001\",\"kind\":\"shop.example:gift-card\",\"challenge\":2}}",
+      "text": "{\"code\":\"5309\",\"items\":[{\"name\":\"Откуда\",\"value\":\"Москва, Россия\"},{\"name\":\"Браузер\",\"value\":\"Chrome, macOS\"}]}",
+      "code": "5309",
+      "items": [
+        {
+          "name": "Откуда",
+          "value": "Москва, Россия"
+        },
+        {
+          "name": "Браузер",
+          "value": "Chrome, macOS"
+        }
+      ]
+    },
+    "request_meta": "{\"type\":\"sk-data-request\",\"data\":{\"target\":\"shop.example\",\"v\":1,\"sid\":\"vector-request-sid-0001\",\"kind\":\"shop.example:gift-card\",\"fields\":[],\"challenge\":2}}",
+    "data_meta": "{\"type\":\"sk-data\",\"data\":{\"target\":\"shop.example\",\"v\":1,\"sid\":\"vector-request-sid-0001\",\"kind\":\"shop.example:gift-card\",\"fields\":[],\"code\":\"5309\"}}",
+    "packet": "{\"v\":1,\"records\":[{\"type\":\"shop.example:gift-card\",\"typeName\":\"Подарочная карта\",\"title\":\"Карта на 3000 ₽\",\"description\":\"Назовите код на кассе. Карта действует до 31.12.2027.\",\"fields\":[{\"key\":\"number\",\"name\":\"Номер\",\"value\":\"4400 1234\"},{\"key\":\"code\",\"name\":\"Код\",\"value\":\"7QX9-2MLD\",\"type\":\"secret\"},{\"name\":\"Условия\",\"value\":\"Не суммируется\\nс другими картами\",\"type\":\"multiline\"},{\"key\":\"pin\",\"name\":\"PIN\",\"value\":\"0000\",\"type\":\"secret\"}]}]}"
+  }
+}

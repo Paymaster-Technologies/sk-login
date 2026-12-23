@@ -33,6 +33,8 @@ export {
   type RequestStatusResponse,
   type RequestTexts,
   type SkFilled,
+  type SkRecord,
+  type SkRecordField,
   type SkRequestOpenOptions,
   type SkRequestTransport,
   type SkRequestWidget,

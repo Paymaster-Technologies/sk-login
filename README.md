@@ -259,13 +259,13 @@ in production: the form would be filled with asterisks.
 ## Saving to the vault (draft)
 
 > A draft: protocol § 4.8 is not final and the format may still change.
-> It ships only in pre-releases (now `0.11.0-beta.2`) and needs a Secret
+> It ships only in pre-releases (now `0.12.0-beta.1`) and needs a Secret
 > Keeper build that knows the exchange (a beta; released builds answer
 > that the link is not supported). Do not build production flows on it yet.
 
 ```bash
-R=https://github.com/Paymaster-Technologies/sk-login/releases/download/v0.11.0-beta.2
-npm i $R/paymastech-sk-login-core-0.11.0-beta.2.tgz $R/paymastech-sk-login-nestjs-0.11.0-beta.2.tgz $R/paymastech-sk-login-widget-0.11.0-beta.2.tgz
+R=https://github.com/Paymaster-Technologies/sk-login/releases/download/v0.12.0-beta.1
+npm i $R/paymastech-sk-login-core-0.12.0-beta.1.tgz $R/paymastech-sk-login-nestjs-0.12.0-beta.1.tgz $R/paymastech-sk-login-widget-0.12.0-beta.1.tgz
 ```
 
 The mirror of a data request: the site hands records to the person and
@@ -382,10 +382,77 @@ report is lost, the page stays in `delivered` until the time runs out and
 the widget says that the outcome is unknown. Do not tie anything
 irreversible to `saved`.
 
+## Getting a record back (draft)
+
+> A draft: this part of protocol § 4.6 ("A service's own type") is not
+> final and the format may still change. It ships only in pre-releases
+> (now `0.12.0-beta.1`, installed from the release files as above) and
+> needs a Secret Keeper build that knows it (a beta; released builds
+> answer that the link is not supported). Do not build production flows
+> on it yet.
+
+A record the site gave to the vault under its own type
+(`shop.example:gift-card`, see "Saving to the vault") can be asked back.
+It is a data request whose `kind` is that type: the same routes, the same
+popup, the same three envelopes.
+
+```ts
+// server: nothing new in the options, `dataRequest` is enough
+const init = await sk.initRequest('shop.example:gift-card', owner, ctx);            // the whole record
+const part = await sk.initRequest('shop.example:gift-card', owner, ctx, ['code']);  // only the field with key "code"
+```
+
+```html
+<script>
+  const back = SkLoginWidget.mountSkRequest({
+    apiBase: '/api/sk',
+    onFilled: ({ record, values, sender }) => {
+      // record: { type, typeName, title?, description?, fields: [{ key?, name, value, type? }] }
+      // values: the same values by key, for the fields that have one
+      showCard(record.title, values.number, values.code);
+    },
+  });
+  button.addEventListener('click', () => back.open('shop.example:gift-card'));
+  // only some fields: back.open('shop.example:gift-card', { fields: ['code'] })
+</script>
+```
+
+What the app does with such a link:
+
+- It offers only the records **this site** saved under **this type**: the
+  record keeps the site it came from, and the app compares it with the
+  `site` of the link as a whole, path included. A record of another site
+  is never offered, whatever type name that site wrote. A record the
+  person received from a contact fits like one received from the site.
+- Several records fit: the app offers the first and lets the person pick
+  another of them. No record fits: the app says so and sends nothing,
+  your page waits until the request runs out.
+- The consent screen shows the record with the captions of the fields
+  that will be sent, never the values.
+- The answer is a packet with that one record, in the form you gave it
+  in; `title` is the name the record has now (the person may have renamed
+  it). With `fields`, only the fields with those `key`s come; a name the
+  record does not have is simply absent.
+- Records of known types (`login-password`, `totp`, `text-note`, `links`)
+  are not returned this way: ask for a password with `kind:
+  'login-password'`.
+
+The server checks that the answer is a packet with exactly one record of
+the type issued for the sid (otherwise `kind-mismatch`) and keeps only
+the requested fields. The test mode does not mask such a record: it is
+your own data.
+
+**What it proves.** The sender's address is proven by the exchange; the
+content of the record is the person's word, exactly like a form filled in
+by hand, which this replaces. When you need to be sure of the content,
+use what you would use for a form: ask for a signature (see "Signing a
+document"), or put your own signature or number into a field of the
+record when you issue it and check it when it comes back.
+
 ## Signing a document (draft)
 
 > A draft: protocol § 4.9 is not final and the format may still change.
-> It ships only in pre-releases (now `0.11.0-beta.2`, installed from the
+> It ships only in pre-releases (now `0.12.0-beta.1`, installed from the
 > release files as above) and needs a Secret Keeper build that knows the
 > exchange (a beta; released builds answer that the link is not
 > supported). Do not build production flows on it yet.
@@ -680,7 +747,7 @@ Without `dataRequest` (or `save` for the save routes, `sign` for the sign routes
 | `access-denied` | 403 | `access` returned `denied`; `reason` carries its reason. Saving and signing (drafts): the request is bound to another Secret Keeper profile |
 | `declined` | 403 | (saving, draft) the person pressed "Decline" on the page; (signing, draft) the page closed the request before the signature; the app that has the request gets this refusal |
 | `bad-signature` | 400 | (signing, draft) the app's reply holds no signature of this document by the key of the sender that stands; the request becomes `rejected` |
-| `kind-mismatch` | 400 | (data request) the app sent a record of another kind than the one requested, or values that are not a JSON object of strings |
+| `kind-mismatch` | 400 | (data request) the app sent a record of another kind than the one requested, or values that are not a JSON object of strings; (a record asked back, draft) the answer is not a packet with exactly one record of the requested type, or none of the requested fields is in it |
 
 Flow: the browser calls `init`, draws a QR with `payloadUrl`, polls
 `status` every 2 s (or waits for a signal, see "Events instead of
@@ -717,7 +784,7 @@ request is marked `used`, and further `status` calls for this sid answer
 | `messages` | ru/en | override texts (e.g. `accessDenied`) |
 | `qr` | `true` | include `qrSvg` in `init` |
 | `maxBodyBytes` | 16 KiB | envelope body limit |
-| `dataRequest` | off | data requests: `{ owner({ req, res }), items?({ req, res }, kind), store?, onState?({ sid, state, owner }), ttlMs?, testMode? (off), maxBodyBytes? (64 KiB) }`, see "Data request" |
+| `dataRequest` | off | data requests: `{ owner({ req, res }), items?({ req, res }, kind), store?, onState?({ sid, state, owner }), ttlMs?, testMode? (off), maxBodyBytes? (64 KiB) }`, see "Data request"; `kind` is a dictionary kind or the service's own type, see "Getting a record back (draft)" |
 | `save` (draft) | off | saving to the vault: `{ owner({ req, res }), offer?({ req, res }, payload), store?, onState?({ sid, state, owner }), ttlMs?, maxBodyBytes? (16 KiB) }`, see "Saving to the vault (draft)" |
 | `sign` (draft) | off | signing a document: `{ owner({ req, res }), offer?({ req, res }, payload), onSigned?(signed), store?, onState?({ sid, state, owner }), ttlMs?, readTtlMs? (5 min), maxBodyBytes? (16 KiB) }`, see "Signing a document (draft)" |
 | `routePrefix` | `api/sk` | route prefix |

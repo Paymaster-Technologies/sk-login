@@ -7,6 +7,8 @@
 //   const fill = mountSkRequest({ apiBase: '/api/sk', onFilled: ({ values }) => form.fill(values) });
 //   button.addEventListener('click', () => fill.open('card-details'));
 //   // only some fields of the kind: fill.open('personal-data', { fields: ['name', 'email'] })
+//   // a record this site gave to the vault comes back (the service's own type):
+//   //   fill.open('shop.example:gift-card') and `onFilled` also gets `record`
 //
 // Beyond the module's routes: `transport` replaces the built-in fetch calls
 // (a service with its own routes and response formats), and its `subscribe`
@@ -67,13 +69,40 @@ export interface RequestInitResponse extends QrInit {
 }
 
 export interface SkRequestOpenOptions {
-  /** Ask only for these keys of the kind dictionary; the whole dictionary without it. */
+  /** Ask only for these keys of the kind dictionary; the whole dictionary
+   *  without it. For the service's own type: the `key` names of the record
+   *  fields wanted; the whole record without it. */
   fields?: readonly string[];
+}
+
+/** A field of a record the app sent back (the service's own type). */
+export interface SkRecordField {
+  /** Name of the field for a program, as the service gave it; absent for a field given without one. */
+  key?: string;
+  /** Caption for the person, as the service gave it. */
+  name: string;
+  value: string;
+  /** `secret` or `multiline`; absent for plain text. */
+  type?: string;
+}
+
+/** A record the service gave to the vault and got back, in the form it gave it in. */
+export interface SkRecord {
+  type: string;
+  typeName: string;
+  /** The record name in the vault: the person may have changed it. */
+  title?: string;
+  description?: string;
+  fields: SkRecordField[];
 }
 
 export interface SkFilled {
   kind: string;
+  /** Field values by key. For the service's own type: the values of the
+   *  record fields that have a `key`. */
   values: Record<string, string>;
+  /** The service's own type: the record as it came back, with the captions. */
+  record?: SkRecord;
   /** sk1… address of the app that sent the record. */
   sender: string;
   filledAt: number;
@@ -85,7 +114,7 @@ export interface SkFilled {
 export type RequestStatusResponse =
   | { state: 'new' | 'challenged'; expiresInMs?: number }
   | { state: 'cancelled' | 'expired' }
-  | { state: 'filled'; values: Record<string, string>; sender: string; filledAt: number; masked?: boolean };
+  | { state: 'filled'; values: Record<string, string>; record?: SkRecord; sender: string; filledAt: number; masked?: boolean };
 
 /** A transport throws it when the page session is gone (the module answers
  *  401): the popup closes and `onUnauthorized` is called. */
@@ -201,12 +230,13 @@ export function mountSkRequest(options: SkRequestWidgetOptions): SkRequestWidget
   };
 
   // The record arrived: hand it to the page, the popup closes.
-  const fill = (values: Record<string, string>, sender: string, filledAt: number, masked?: boolean) => {
+  const fill = (filled: Omit<SkFilled, 'kind'>) => {
     sheet.stop();
     sheet.done();
     // A confirmation between two polls skips the `challenged` state.
     markIntroDone();
-    options.onFilled({ kind, values, sender, filledAt, ...(masked ? { masked: true } : {}) });
+    const { values, record, sender, filledAt, masked } = filled;
+    options.onFilled({ kind, values, ...(record ? { record } : {}), sender, filledAt, ...(masked ? { masked: true } : {}) });
   };
 
   const cancelled = () => {
@@ -221,7 +251,7 @@ export function mountSkRequest(options: SkRequestWidgetOptions): SkRequestWidget
       const poll = await transport.status(sid);
       // While we waited the request may have ended (close, a new request): the answer is about the past.
       if (!sheet.watching() || mine !== generation) return;
-      if (poll.state === 'filled') return fill(poll.values, poll.sender, poll.filledAt, poll.masked);
+      if (poll.state === 'filled') return fill(poll);
       if (poll.state === 'expired') return sheet.expire();
       if (poll.state === 'cancelled') return cancelled();
       // The app scanned: the server restarted the TTL.

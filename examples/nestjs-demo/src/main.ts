@@ -89,7 +89,8 @@ class PagesController {
   async me(@Req() req: any, @Res() res: any) {
     const token = sessionToken(req);
     const user = token ? await sessions.get(token) : undefined;
-    res.type('application/json').send(JSON.stringify(user ? { user } : { user: null }));
+    // `host` names the demo's own record types (`<host>:gift-card`): the page asks such a record back by its type.
+    res.type('application/json').send(JSON.stringify({ user: user ?? null, host: SITE.split('/')[0] }));
   }
 
   @Get('logout')
@@ -229,23 +230,31 @@ const identity = identityFromMnemonic(process.env.SK_SERVER_MNEMONIC ?? generate
         return { address: user.address };
       },
       // Data requests (§ 4.6): the owner of a request is the page session;
-      // only it receives the record. Here anyone with a session cookie.
+      // only it receives the record: the sign-in session or, without one,
+      // the visitor cookie (the card form is shown signed in, a record the
+      // demo gave to the vault comes back to any visitor).
       // SK_TEST_MODE=1: the QR asks the app for masked values (a stand).
       dataRequest: {
         owner: async ({ req }) => {
           const token = sessionToken(req);
-          return token && (await sessions.get(token)) ? ownerKey(token) : undefined;
+          if (token && (await sessions.get(token))) return ownerKey(token);
+          const visitor = visitorToken(req);
+          return visitor ? ownerKey(visitor) : undefined;
         },
         store: redis && new RedisSidStore({ redis, identity }),
         onState: ({ sid }) => bus.publish(sid),
         testMode: !!process.env.SK_TEST_MODE,
         // What the card is asked for: the app shows these lines on its
         // consent screen. A real service takes them from the order of the
-        // session, never from the request body.
-        items: () => [
-          { name: 'Order', value: DEMO_ORDER.title },
-          { name: 'Amount', value: DEMO_ORDER.amount },
-        ],
+        // session, never from the request body. A record of the demo's
+        // own type is not asked for the order.
+        items: (_http, kind) =>
+          kind === 'card-details'
+            ? [
+                { name: 'Order', value: DEMO_ORDER.title },
+                { name: 'Amount', value: DEMO_ORDER.amount },
+              ]
+            : undefined,
       },
       // Saving to the vault (§ 4.8, a draft). The owner of a request is the
       // page session: the sign-in session or, without one, the visitor cookie.

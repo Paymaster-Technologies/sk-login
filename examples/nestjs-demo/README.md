@@ -8,6 +8,9 @@ receives it, the payer types it. "Save to the vault" (protocol § 4.8, a
 draft) goes the other way: the site hands made-up records to the app.
 Signed in, they go to the address of the session at once; not signed in,
 the page shows the code of the app with "Hand over" and "Decline".
+"And back" asks for a record the demo gave (protocol § 4.6, the
+service's own type, a draft): the app offers only the records this site
+saved under that type and sends one back; the page shows its fields.
 "Sign a document" (protocol § 4.9, a draft) gives a made-up order to the
 app; the page then shows the site, the address, the document, the public
 key and the signature, and `POST /api/verify` repeats the check for any
@@ -36,6 +39,8 @@ curl -X POST 'http://localhost:3000/demo/phone-data?sid=…&kind=card-details'  
 curl -X POST 'http://localhost:3000/demo/phone-data?sid=…&kind=card-details&cancel=1'  # declines in the app
 # a narrowed request (the link carries `fields=`): pass the same set
 curl -X POST 'http://localhost:3000/demo/phone-data?sid=…&kind=personal-data&fields=name,email'
+# a record of the demo comes back: press "The gift card back", take the sid and the kind from the link, then
+curl -X POST 'http://localhost:3000/demo/phone-data?sid=…&kind=demo.example:gift-card'   # sends a made-up record of that type
 # saving to the vault: press a button under "Save to the vault", take the sid from the "Save in the app" link, then
 curl -X POST 'http://localhost:3000/demo/phone-save?sid=…'           # takes the records and reports "saved"
 curl -X POST 'http://localhost:3000/demo/phone-save?sid=…&cancel=1'  # takes the records and declines in the app

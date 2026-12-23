@@ -68,8 +68,9 @@ export interface Service {
   /** `meta.data.target` of an incoming envelope is for this service. */
   accepts(target: unknown): boolean;
   /** The QR payload query, ready for the link; `address` is the server's
-   *  sk1… address (sites only). The site and the commas of a list go as
-   *  they are: nothing in them needs escaping and the QR stays smaller. */
+   *  sk1… address (sites only). The site, the commas of a list and the
+   *  colon of the service's own type go as they are: nothing in them needs
+   *  escaping and the QR stays smaller. */
   query(sid: string, address: string, extra?: Record<string, string>): string;
 }
 
@@ -96,7 +97,7 @@ export function resolveService(options: ServiceOptions): Service {
       const parts = [`v=${SK_LOGIN_VERSION}`, `sid=${enc(sid)}`];
       if (site) parts.push(`site=${site}`, `address=${enc(address)}`);
       else parts.push(`target=${enc(id)}`);
-      for (const [key, value] of Object.entries(extra)) parts.push(`${enc(key)}=${enc(value).replace(/%2C/g, ',')}`);
+      for (const [key, value] of Object.entries(extra)) parts.push(`${enc(key)}=${enc(value).replace(/%2C/g, ',').replace(/%3A/g, ':')}`);
       return parts.join('&');
     },
   };

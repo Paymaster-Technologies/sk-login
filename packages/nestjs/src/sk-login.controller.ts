@@ -4,9 +4,8 @@ import {
   SavePacketError,
   SignDocumentError,
   contextFromHeaders,
-  isKind,
+  requestSet,
   langFromAcceptLanguage,
-  requestFields,
 } from '@paymastech/sk-login-core';
 
 import {
@@ -52,6 +51,7 @@ interface Reply {
  *   GET  target         public information about the service
  *   POST request/init   {kind, fields?} from a page with a session: sid, fields, payloadUrl, schemeUrl, ttlMs, qrSvg
  *   GET  request/status?sid=  poll by the owner: {state} | {state:'filled', values, sender, filledAt} once
+ *                             (a request for the service's own type also carries `record`)
  *   POST save/init      {…} from a page with a session, passed to `save.offer`: sid, count, bound, payloadUrl,
  *                       schemeUrl, ttlMs, qrSvg
  *   GET  save/status?sid=     poll by the owner: {state[, code, sender][, saved]}
@@ -169,10 +169,13 @@ export function createSkLoginController(prefix: string): Type<unknown> {
       const owner = await this.options.dataRequest.owner({ req, res });
       if (!owner) return json(res, 401, { error: 'unauthorized' });
       const { kind, fields } = (payload ?? {}) as { kind?: unknown; fields?: unknown };
-      if (!isKind(kind)) return json(res, 400, { error: 'bad-kind' });
-      // The page may narrow the request to some keys of the kind dictionary,
-      // nothing else; no list or an empty one asks for the whole dictionary.
-      const set = requestFields(kind, fields);
+      // A record type of the protocol dictionary or the service's own type
+      // (a record this site gave to the vault comes back).
+      if (typeof kind !== 'string' || !requestSet(kind)) return json(res, 400, { error: 'bad-kind' });
+      // The page may narrow the request to some keys of the kind dictionary
+      // (for an own type, to some `key`s of the record), nothing else; no
+      // list or an empty one asks for the whole dictionary or record.
+      const set = requestSet(kind, fields);
       if (!set) return json(res, 400, { error: 'bad-fields' });
       const ctx = contextFromHeaders((n) => req.headers?.[n], remoteAddress(req), this.options.trustProxy ?? true);
       const items = await this.options.dataRequest.items?.({ req, res }, kind);

@@ -46,6 +46,17 @@
     <button type="button" data-save="recovery-codes">Recovery codes</button>
   </p>
   <p id="saved" class="muted"></p>
+  <h3>And back</h3>
+  <p class="muted">The site asks for a record it gave (protocol § 4.6, the service's own type, a draft): the app
+    offers only the records this site saved under this type and sends one back in the form it was given in.
+    Save a gift card or recovery codes first.</p>
+  <p>
+    <button type="button" data-return="gift-card">The gift card back</button>
+    <button type="button" data-return="gift-card" data-fields="code">Only its code</button>
+    <button type="button" data-return="recovery-codes">Recovery codes back</button>
+  </p>
+  <p id="returned" class="muted"></p>
+  <dl id="record"></dl>
 </section>
 
 <section>
@@ -73,7 +84,9 @@
   const who = document.getElementById('who');
   const logout = document.getElementById('logout');
   const result = document.getElementById('result');
-  fetch('/me').then((r) => r.json()).then(({ user }) => {
+  let host = '';
+  fetch('/me').then((r) => r.json()).then(({ user, host: h }) => {
+    host = h;
     who.textContent = user ? 'You are signed in as ' + user.address : 'You are not signed in.';
     logout.hidden = !user;
     document.getElementById('form').hidden = !user;
@@ -121,6 +134,34 @@
   });
   for (const button of document.querySelectorAll('[data-save]')) {
     button.addEventListener('click', () => { savedNote.textContent = ''; save.open({ sample: button.dataset.save }); });
+  }
+
+  // A record the demo gave to the vault comes back: the same widget, the kind is the demo's own type.
+  const returnedNote = document.getElementById('returned');
+  const recordList = document.getElementById('record');
+  const back = SkLoginWidget.mountSkRequest({
+    transport: { ...SkLoginWidget.httpRequestTransport('/api/sk', fetchOpts), subscribe: events },
+    lang: 'en',
+    onFilled: ({ record, sender }) => {
+      returnedNote.textContent = record.typeName + (record.title ? ' "' + record.title + '"' : '') + ' from ' + sender;
+      for (const field of record.fields) {
+        const name = document.createElement('dt');
+        name.textContent = field.name + (field.key ? ' (' + field.key + ')' : '');
+        const value = document.createElement('dd');
+        value.textContent = field.value;
+        value.style.whiteSpace = 'pre-wrap';
+        recordList.append(name, value);
+      }
+    },
+    onCancelled: () => { returnedNote.textContent = 'Cancelled in the app'; },
+  });
+  for (const button of document.querySelectorAll('[data-return]')) {
+    button.addEventListener('click', () => {
+      returnedNote.textContent = '';
+      recordList.replaceChildren();
+      const fields = button.dataset.fields ? button.dataset.fields.split(',') : undefined;
+      back.open(host + ':' + button.dataset.return, { fields });
+    });
   }
 
   const signedNote = document.getElementById('signed');

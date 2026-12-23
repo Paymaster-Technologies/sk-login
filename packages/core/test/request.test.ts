@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+
 import { beforeEach, describe, expect, it } from 'vitest';
 
 import {
@@ -8,6 +10,9 @@ import {
   type Kind,
   LoginError,
   MAX_CODE_ATTEMPTS,
+  MemorySidStore,
+  type DataPending,
+  type SaveRecord,
   SK_LOGIN_VERSION,
   SkDataRequest,
   decryptEnvelope,
@@ -18,9 +23,12 @@ import {
   generateMnemonic,
   type IdentityKeys,
   isKind,
+  isOwnType,
+  ownTypeFields,
   ownerKey,
   requestFields,
   requestMeta,
+  requestSet,
   senderAddressFromArmor,
 } from '../src/index.js';
 
@@ -613,3 +621,209 @@ describe('onState', () => {
     expect((await sk.poll(sid, owner)).state).toBe('filled');
   });
 });
+
+// The service's own record (protocol § 4.6, the service's own type): the
+// site asks back a record it gave to the vault. The vectors are the
+// protocol's (secret_keeper: tools/test_vectors, section `request`, copied
+// by scripts/sync_save_vectors.sh); the app runs the same file.
+interface RequestVectors {
+  site: string;
+  kind: string;
+  links: { note: string; link: string; kind?: string; fields?: string[]; unsupported?: boolean; site?: string }[];
+  server: { note: string; kind: string; fields: string[]; text: string; record?: SaveRecord; error?: string }[];
+}
+const requestVectors: RequestVectors = JSON.parse(readFileSync(new URL('./fixtures/request_vectors.json', import.meta.url), 'utf8'));
+
+// What the app itself wrote (secret_keeper:
+// tools/test_vectors/generate_app_fixtures.dart, section `request`): the
+// envelopes of a request for the whole record and for a part of it.
+interface RequestStep {
+  armored: string;
+  meta: { data: { fields: string[] } };
+  text?: string;
+}
+interface AppFixtures {
+  sender: { mnemonic: string[] };
+  reader: { mnemonic: string[] };
+  save: { packet: string };
+  request: {
+    site: string;
+    sid: string;
+    kind: string;
+    code: string;
+    fields: string[];
+    app_address: string;
+    server_address: string;
+    request: RequestStep;
+    data: RequestStep;
+    request_fields: RequestStep;
+    data_fields: RequestStep;
+  };
+}
+const fixtures: AppFixtures = JSON.parse(readFileSync(new URL('./fixtures/app_fixtures.json', import.meta.url), 'utf8'));
+
+describe('own type: the kind and the request set', () => {
+  const OWN = 'demo.example:gift-card';
+
+  it('a type with a colon by the rules of the packet', () => {
+    expect(isOwnType(OWN)).toBe(true);
+    for (const bad of ['gift-card', 'card-details', '', ':gift', 'Demo.example:gift', `demo.example:${'t'.repeat(100)}`, 5, undefined]) {
+      expect(isOwnType(bad), String(bad)).toBe(false);
+    }
+  });
+
+  it('fields are key names in the order given, without repeats; none is the whole record', () => {
+    expect(ownTypeFields()).toEqual([]);
+    expect(ownTypeFields([])).toEqual([]);
+    expect(ownTypeFields(['code', 'number', 'code'])).toEqual(['code', 'number']);
+    expect(ownTypeFields(['a b'])).toBeUndefined();
+    expect(ownTypeFields(['k'.repeat(61)])).toBeUndefined();
+    expect(ownTypeFields('code')).toBeUndefined();
+    expect(ownTypeFields(Array.from({ length: 31 }, (_, i) => `k${i}`))).toBeUndefined();
+    expect(requestSet(OWN, ['code'])).toEqual(['code']);
+    expect(requestSet('card-details', ['pan'])).toEqual(['pan']);
+    expect(requestSet('gift-card')).toBeUndefined();
+  });
+
+  it('the link carries the own type and the names; no fields, no parameter', async () => {
+    const whole = await sk.init(OWN, owner);
+    expect(whole.kind).toBe(OWN);
+    expect(whole.fields).toEqual([]);
+    expect(whole.payloadUrl).toBe(
+      `https://secretkeeper.net/request?v=1&sid=${whole.sid}&site=${TARGET}&address=${server.address}&kind=${OWN}`,
+    );
+    const part = await sk.init(OWN, owner, undefined, ['code', 'number', 'code']);
+    expect(part.fields).toEqual(['code', 'number']);
+    expect(part.payloadUrl.endsWith(`&kind=${OWN}&fields=code,number`)).toBe(true);
+    expect(part.schemeUrl.startsWith('sk://request?')).toBe(true);
+  });
+
+  it('a kind that is neither a dictionary type nor an own type throws; so does a bad name', async () => {
+    await expect(sk.init('gift-card', owner)).rejects.toThrow(/kind/);
+    await expect(sk.init(OWN, owner, undefined, ['a b'])).rejects.toThrow(/fields/);
+  });
+
+  it('the links of the vectors: this library writes the same kind and set', async () => {
+    for (const v of requestVectors.links) {
+      if (v.unsupported) continue;
+      const query = new URL(v.link.replace(/^sk:\/\/request/, 'https://secretkeeper.net/request')).searchParams;
+      const asked = query.get('fields');
+      expect(requestSet(query.get('kind'), asked ? asked.split(',') : undefined), v.note).toEqual(v.fields);
+    }
+  });
+});
+
+describe('own type: what the service gets from the third envelope (vectors)', () => {
+  for (const v of requestVectors.server) {
+    it(v.note, async () => {
+      const init = await sk.init(v.kind, owner, undefined, v.fields);
+      const code = app.codeFrom(
+        ((await sk.handleEnvelope(app.request(init.sid, v.kind, v.fields))) as { armored: string }).armored,
+        init.sid,
+        v.kind,
+      );
+      const send = () => sk.handleEnvelope(app.data(init.sid, v.kind, code, v.text, v.fields));
+      if (v.error) {
+        await failsWith(send, 400, v.error);
+        // The code is not burnt: the request still waits for the data.
+        expect((await sk.poll(init.sid, owner)).state).toBe('challenged');
+        return;
+      }
+      expect((await send()).kind).toBe('filled');
+      const poll = await sk.poll(init.sid, owner);
+      expect(poll.state).toBe('filled');
+      if (poll.state !== 'filled') return;
+      expect(poll.record).toEqual(v.record);
+      // The same values by key, for the fields that have one.
+      expect(poll.values).toEqual(Object.fromEntries(v.record!.fields.filter((f) => f.key).map((f) => [f.key, f.value])));
+      expect(poll.sender).toBe(app.keys.address);
+      expect(poll.masked).toBeUndefined();
+      // Once: the record is wiped with the request.
+      expect((await sk.poll(init.sid, owner)).state).toBe('expired');
+    });
+  }
+
+  it('another session never sees the record', async () => {
+    const v = requestVectors.server[0];
+    const init = await sk.init(v.kind, owner);
+    const code = app.codeFrom(((await sk.handleEnvelope(app.request(init.sid, v.kind, []))) as { armored: string }).armored, init.sid, v.kind);
+    await sk.handleEnvelope(app.data(init.sid, v.kind, code, v.text, []));
+    expect((await sk.poll(init.sid, stranger)).state).toBe('expired');
+    expect((await sk.poll(init.sid, owner)).state).toBe('filled');
+  });
+
+  it('a dictionary kind is answered by values, an own type by a packet: the two do not mix', async () => {
+    const v = requestVectors.server[0];
+    const card = await sk.init('card-details', owner);
+    const code = app.codeFrom(
+      ((await sk.handleEnvelope(app.request(card.sid, 'card-details'))) as { armored: string }).armored,
+      card.sid,
+      'card-details',
+    );
+    // A packet as the answer to a dictionary request carries no dictionary key.
+    await sk.handleEnvelope(app.data(card.sid, 'card-details', code, v.text));
+    const poll = await sk.poll(card.sid, owner);
+    expect(poll.state === 'filled' && poll.values).toEqual({});
+    expect(poll.state === 'filled' && poll.record).toBeUndefined();
+  });
+});
+
+describe('own type: the envelopes of the app itself', () => {
+  const { request } = fixtures;
+
+  /** The service of the fixtures with a request of the fixtures' sid. */
+  const serviceWithRequest = async (fields: string[]) => {
+    const store = new MemorySidStore<DataPending>(clock);
+    const service = new SkDataRequest({ identity: deriveIdentityKeys(fixtures.sender.mnemonic), site: request.site, now: clock, store });
+    expect(service.serverAddress).toBe(request.server_address);
+    await store.set(
+      { sid: request.sid, rev: 0, kind: request.kind, fields, owner, createdAt: now, expiresAt: now + DEFAULT_SID_TTL_MS, state: 'new', codeAttempts: 0 },
+      DEFAULT_SID_TTL_MS,
+    );
+    return { service, store };
+  };
+
+  /** Steps 2-3 with the app's envelopes; the code is the one the app's data envelope carries. */
+  const exchange = async (fields: string[], step1: RequestStep, step3: RequestStep) => {
+    const { service, store } = await serviceWithRequest(fields);
+    expect((await service.handleEnvelope(step1.armored)).kind).toBe('challenge');
+    const entry = (await store.get(request.sid))!;
+    await store.set({ ...entry, code: request.code }, DEFAULT_SID_TTL_MS);
+    expect(await service.handleEnvelope(step3.armored)).toEqual({ kind: 'filled', address: request.app_address });
+    return service.poll(request.sid, owner);
+  };
+
+  it('the whole record comes back as the record the site gave', async () => {
+    expect(request.data.meta.data.fields).toEqual([]);
+    const poll = await exchange([], request.request, request.data);
+    expect(poll.state).toBe('filled');
+    if (poll.state !== 'filled') return;
+    // The packet of the `save` section is what the site handed over.
+    expect(poll.record).toEqual(JSON.parse(fixtures.save.packet).records[0]);
+    expect(poll.values).toEqual({ number: '4400 1234', code: '7QX9-2MLD' });
+  });
+
+  it('with a request set only the named fields come back', async () => {
+    const poll = await exchange(request.fields, request.request_fields, request.data_fields);
+    expect(poll.state).toBe('filled');
+    if (poll.state !== 'filled') return;
+    expect(poll.record!.fields.map((f) => f.key)).toEqual(['number', 'code']);
+    expect(Object.keys(poll.values).sort()).toEqual([...request.fields].sort());
+  });
+
+  it('the app sent the whole record, the service asked for one field: the set is applied', async () => {
+    const poll = await exchange(['code'], request.request, request.data);
+    expect(poll.state === 'filled' && poll.record!.fields).toEqual([{ key: 'code', name: 'Код', value: '7QX9-2MLD', type: 'secret' }]);
+  });
+
+  it('a request issued for another type refuses the app\'s record', async () => {
+    const store = new MemorySidStore<DataPending>(clock);
+    const service = new SkDataRequest({ identity: deriveIdentityKeys(fixtures.sender.mnemonic), site: request.site, now: clock, store });
+    await store.set(
+      { sid: request.sid, rev: 0, kind: 'shop.example:pass', fields: [], owner, createdAt: now, expiresAt: now + DEFAULT_SID_TTL_MS, state: 'new', codeAttempts: 0 },
+      DEFAULT_SID_TTL_MS,
+    );
+    await failsWith(() => service.handleEnvelope(request.request.armored), 400, 'kind-mismatch');
+  });
+});
+

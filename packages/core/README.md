@@ -58,6 +58,10 @@ const paid = await data.init('card-details', ownerKey(sessionToken), ctx, undefi
   { name: 'Amount', value: '100.00 USD' },
 ]);
 
+// a record the site gave to the vault under its own type comes back (a draft): the kind is that type,
+// `fields` names the `key`s wanted; poll then carries `record` and, by key, `values`
+const back = await data.init('example.com:gift-card', ownerKey(sessionToken), ctx, ['code']);
+
 // POST data (phone, text/plain): sk-data-request -> challenge envelope, sk-data / sk-data-cancel -> 204
 const r = await data.handleEnvelope(bodyText, lang);   // r.kind: 'challenge' | 'filled' | 'cancelled'
 

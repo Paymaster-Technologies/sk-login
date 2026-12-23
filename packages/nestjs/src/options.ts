@@ -131,7 +131,7 @@ export interface DataRequestOptions {
    * after the service name and before the browser context. Localize them
    * yourself. No option or an empty list: the browser context only.
    */
-  items?: (http: HttpPair, kind: Kind) => readonly ContextItem[] | undefined | Promise<readonly ContextItem[] | undefined>;
+  items?: (http: HttpPair, kind: Kind | string) => readonly ContextItem[] | undefined | Promise<readonly ContextItem[] | undefined>;
   /** Request store; process memory by default. Several replicas need a
    *  shared one: `RedisSidStore` of @paymastech/sk-login-redis. */
   store?: DataRequestStore;

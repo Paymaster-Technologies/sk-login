@@ -83,6 +83,32 @@ describe('filled', () => {
   });
 });
 
+describe('a record of the service comes back (the service\'s own type)', () => {
+  it('asks for the own type with the key names and hands the record to the page', async () => {
+    const onFilled = vi.fn();
+    const fill = mountSkRequest({ apiBase: '/api/sk', lang: 'en', onFilled });
+    fill.open('demo.example:gift-card', { fields: ['code'] });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(asked()).toEqual([{ kind: 'demo.example:gift-card', fields: ['code'] }]);
+    const record = {
+      type: 'demo.example:gift-card',
+      typeName: 'Gift card',
+      title: 'Card for 30',
+      fields: [{ key: 'code', name: 'Code', value: '7QX9-2MLD', type: 'secret' }],
+    };
+    status = { state: 'filled', values: { code: '7QX9-2MLD' }, record, sender: 'sk1app', filledAt: 1 };
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(onFilled).toHaveBeenCalledExactlyOnceWith({
+      kind: 'demo.example:gift-card',
+      values: { code: '7QX9-2MLD' },
+      record,
+      sender: 'sk1app',
+      filledAt: 1,
+    });
+    fill.destroy();
+  });
+});
+
 describe('the page session is gone', () => {
   it('closes the popup and tells the page, whether init or status answered 401', async () => {
     const onUnauthorized = vi.fn();

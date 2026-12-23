@@ -137,9 +137,12 @@ export class SkLoginService<User = unknown> {
 
   /** Data request plus the QR as SVG; `fields` narrows it to some keys of
    *  the kind dictionary, `items` are the service's lines about the request
-   *  for the app's consent screen. Throws without the `dataRequest` option. */
+   *  for the app's consent screen. `kind` may be the service's own type
+   *  (`shop.example:gift-card`): the app sends back a record this site gave
+   *  to the vault, `fields` then names the `key`s wanted. Throws without
+   *  the `dataRequest` option. */
   async initRequest(
-    kind: Kind,
+    kind: Kind | string,
     owner: string,
     ctx?: RequestContext,
     fields?: readonly string[],

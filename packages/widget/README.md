@@ -306,7 +306,7 @@ root (`div.skl.skl-inline`), otherwise the `<dialog>`.
 | Option | Default | Meaning |
 | --- | --- | --- |
 | `texts` | | override any strings (`Partial<RequestTexts>`) |
-| `onFilled({ kind, values, sender, filledAt, masked? })` | required | the record arrived; the popup is already closed. `masked: true`: the server runs data requests in the test mode and the app sent the values partly masked, they are not real data |
+| `onFilled({ kind, values, record?, sender, filledAt, masked? })` | required | the record arrived; the popup is already closed. `masked: true`: the server runs data requests in the test mode and the app sent the values partly masked, they are not real data. `record` (draft): the kind was the service's own type (`open('shop.example:gift-card')`), the record the site gave to the vault came back as `{ type, typeName, title?, description?, fields: [{ key?, name, value, type? }] }`; `values` then holds the values of its fields that have a `key` |
 | `onUnauthorized()` | `location.reload()` | the server answered 401: the page session is gone |
 
 Returns `{ open(kind, { fields }?), close(), destroy(), element }`. `fields`

@@ -344,6 +344,53 @@ describe('data requests (§ 4.6) over HTTP', () => {
       const again = await http.get(`/api/sk/request/status?sid=${sid}`).set('x-session', 'a').expect(200);
       expect(again.body.state).toBe('expired');
 
+      // The service's own type: a record this site gave to the vault comes
+      // back as a packet with that one record; the page gets `record` and
+      // the values by key.
+      const OWN = `${TARGET}:gift-card`;
+      for (const fields of [['a b'], 'code']) {
+        const bad = await http.post('/api/sk/request/init').set('x-session', 'a').send({ kind: OWN, fields }).expect(400);
+        expect(bad.body.error).toBe('bad-fields');
+      }
+      const own = await http.post('/api/sk/request/init').set('x-session', 'a').send({ kind: OWN, fields: ['code'] }).expect(200);
+      expect(own.body.fields).toEqual(['code']);
+      expect(own.body.payloadUrl.endsWith(`&kind=${OWN}&fields=code`)).toBe(true);
+      const ownFirst = await http
+        .post('/sk/request')
+        .set('content-type', 'text/plain')
+        .send(
+          encryptEnvelope({
+            sender: phone,
+            recipientAddress: server.address,
+            plaintext: '',
+            meta: requestMeta(TARGET, 'sk-data-request', own.body.sid, OWN, { fields: ['code'], challenge: 2 }),
+          }),
+        )
+        .expect(200);
+      const ownChallenge = JSON.parse(openChallenge(ownFirst.text).text);
+      // The lines of the card order are not for this request.
+      expect(ownChallenge.items[0].name).not.toBe('Order');
+      const record = {
+        type: OWN,
+        typeName: 'Gift card',
+        title: 'Card for 30',
+        fields: [{ key: 'code', name: 'Code', value: '7QX9-2MLD', type: 'secret' }],
+      };
+      await http
+        .post('/sk/request')
+        .set('content-type', 'text/plain')
+        .send(
+          encryptEnvelope({
+            sender: phone,
+            recipientAddress: server.address,
+            plaintext: JSON.stringify({ v: 1, records: [record] }),
+            meta: requestMeta(TARGET, 'sk-data', own.body.sid, OWN, { fields: ['code'], code: ownChallenge.code }),
+          }),
+        )
+        .expect(204);
+      const returned = await http.get(`/api/sk/request/status?sid=${own.body.sid}`).set('x-session', 'a').expect(200);
+      expect(returned.body).toMatchObject({ state: 'filled', record, values: { code: '7QX9-2MLD' }, sender: phone.address });
+
       // A refusal is JSON for the app, in the request language.
       const wrongKind = await http
         .post('/api/sk/data')

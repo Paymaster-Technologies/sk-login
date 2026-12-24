@@ -164,7 +164,8 @@ const SAVE_SAMPLES: Record<string, () => SaveRecord[]> = {
       title: 'Gift card for 30 USD',
       description: 'Name the code at the checkout. Valid until the end of the year.',
       fields: [
-        { key: 'number', name: 'Number', value: '4400 1234' },
+        // `copy`: a value the person takes out of the record, the app shows a copy icon at it.
+        { key: 'number', name: 'Number', value: '4400 1234', copy: true },
         { key: 'code', name: 'Code', value: '7QX9-2MLD', type: 'secret' },
         { name: 'Terms', value: 'One purchase.\nNot combined with other cards.', type: 'multiline' },
       ],

@@ -92,6 +92,12 @@ export interface SaveField {
   name: string;
   value: string;
   type?: SaveFieldKind;
+  /** `true`: a value the person takes out of the record to paste
+   *  elsewhere (a card number, a user name). The app puts a copy icon at
+   *  such a field, as it does at a secret; a `secret` field does not need
+   *  the mark. A hint for display only: any value can be copied, and the
+   *  mark does not come back with the record on a data request. */
+  copy?: boolean;
 }
 
 export interface SaveRecord {
@@ -333,6 +339,7 @@ function checkField(raw: unknown, at: string, bad: Refusal): CheckedField {
     throw bad(`${at}.value must be a non-empty string of at most ${SAVE_LIMITS.value}`);
   }
   if (raw.type != null && typeof raw.type !== 'string') throw bad(`${at}.type must be a string`);
+  if (raw.copy != null && typeof raw.copy !== 'boolean') throw bad(`${at}.copy must be true or false`);
   return { key: key ?? undefined, value };
 }
 

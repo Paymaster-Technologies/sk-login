@@ -405,6 +405,29 @@
       "packet": "{\"v\": 1, \"records\": [{\"type\": \"shop.example:x\", \"typeName\": \"T\", \"fields\": [{\"key\": null, \"name\": \"N\", \"value\": \"V\", \"type\": null}], \"title\": null, \"description\": null}]}"
     },
     {
+      "note": "copy as null: no mark",
+      "packet": "{\"v\": 1, \"records\": [{\"type\": \"shop.example:x\", \"typeName\": \"T\", \"fields\": [{\"name\": \"N\", \"value\": \"V\", \"copy\": null}]}]}"
+    },
+    {
+      "note": "copy as a string",
+      "packet": "{\"v\": 1, \"records\": [{\"type\": \"shop.example:x\", \"typeName\": \"T\", \"fields\": [{\"name\": \"N\", \"value\": \"V\", \"copy\": \"true\"}]}]}",
+      "error": "bad-packet"
+    },
+    {
+      "note": "copy as 1",
+      "packet": "{\"v\": 1, \"records\": [{\"type\": \"shop.example:x\", \"typeName\": \"T\", \"fields\": [{\"name\": \"N\", \"value\": \"V\", \"copy\": 1}]}]}",
+      "error": "bad-packet"
+    },
+    {
+      "note": "copy twice: the last one counts",
+      "packet": "{\"v\":1,\"records\":[{\"type\":\"a\",\"typeName\":\"T\",\"fields\":[{\"name\":\"N\",\"value\":\"V\",\"copy\":\"x\",\"copy\":true}]}]}"
+    },
+    {
+      "note": "copy twice: the last one is not a boolean",
+      "packet": "{\"v\":1,\"records\":[{\"type\":\"a\",\"typeName\":\"T\",\"fields\":[{\"name\":\"N\",\"value\":\"V\",\"copy\":true,\"copy\":\"x\"}]}]}",
+      "error": "bad-packet"
+    },
+    {
       "note": "title as a number",
       "packet": "{\"v\": 1, \"records\": [{\"type\": \"shop.example:x\", \"typeName\": \"T\", \"fields\": [{\"name\": \"N\", \"value\": \"V\"}], \"title\": 1}]}",
       "error": "bad-packet"

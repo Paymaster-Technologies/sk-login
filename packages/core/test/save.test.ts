@@ -58,7 +58,7 @@ const giftCard: SaveRecord = {
   title: 'Card for 30',
   description: 'Name the code at the checkout.',
   fields: [
-    { key: 'number', name: 'Number', value: '4400 1234' },
+    { key: 'number', name: 'Number', value: '4400 1234', copy: true },
     { key: 'code', name: 'Code', value: '7QX9-2MLD', type: 'secret' },
   ],
 };
@@ -215,6 +215,17 @@ describe('save packet check: the protocol vectors', () => {
       /foreign-site/,
     );
     expect(() => savePacket(Array.from({ length: SAVE_LIMITS.records + 1 }, () => giftCard), TARGET)).toThrow(SavePacketError);
+  });
+
+  it('copy: the mark of a value taken out of the record goes into the packet as given', () => {
+    const marked = JSON.parse(savePacket([giftCard], TARGET)).records[0].fields;
+    expect(marked[0].copy).toBe(true);
+    expect(marked[1]).not.toHaveProperty('copy');
+    const withCopy = (copy: unknown) => [{ ...giftCard, fields: [{ ...giftCard.fields[0], copy }] }] as SaveRecord[];
+    expect(() => savePacket(withCopy(false), TARGET)).not.toThrow();
+    for (const copy of ['true', 1, {}]) {
+      expect(() => savePacket(withCopy(copy), TARGET), String(copy)).toThrow(/bad-packet.*records\[0\]\.fields\[0\]\.copy must be true or false/);
+    }
   });
 });
 

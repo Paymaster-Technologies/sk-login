@@ -798,8 +798,12 @@ describe('own type: the envelopes of the app itself', () => {
     const poll = await exchange([], request.request, request.data);
     expect(poll.state).toBe('filled');
     if (poll.state !== 'filled') return;
-    // The packet of the `save` section is what the site handed over.
-    expect(poll.record).toEqual(JSON.parse(fixtures.save.packet).records[0]);
+    // The packet of the `save` section is what the site handed over. The
+    // `copy` marks of its fields are a display hint for the app and do not
+    // come back.
+    const given = JSON.parse(fixtures.save.packet).records[0];
+    expect(given.fields.some((field: { copy?: boolean }) => field.copy === true)).toBe(true);
+    expect(poll.record).toEqual({ ...given, fields: given.fields.map(({ copy: _, ...field }: { copy?: boolean }) => field) });
     expect(poll.values).toEqual({ number: '4400 1234', code: '7QX9-2MLD' });
   });
 

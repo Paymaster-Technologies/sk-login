@@ -18,7 +18,8 @@
       "custom-1": {
         "label": "Номер",
         "type": "text",
-        "key": "number"
+        "key": "number",
+        "copy": true
       },
       "custom-2": {
         "label": "Код",

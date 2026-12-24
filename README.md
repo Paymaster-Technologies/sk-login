@@ -259,13 +259,13 @@ in production: the form would be filled with asterisks.
 ## Saving to the vault (draft)
 
 > A draft: protocol § 4.8 is not final and the format may still change.
-> It ships only in pre-releases (now `0.12.0-beta.1`) and needs a Secret
+> It ships only in pre-releases (now `0.12.0-beta.2`) and needs a Secret
 > Keeper build that knows the exchange (a beta; released builds answer
 > that the link is not supported). Do not build production flows on it yet.
 
 ```bash
-R=https://github.com/Paymaster-Technologies/sk-login/releases/download/v0.12.0-beta.1
-npm i $R/paymastech-sk-login-core-0.12.0-beta.1.tgz $R/paymastech-sk-login-nestjs-0.12.0-beta.1.tgz $R/paymastech-sk-login-widget-0.12.0-beta.1.tgz
+R=https://github.com/Paymaster-Technologies/sk-login/releases/download/v0.12.0-beta.2
+npm i $R/paymastech-sk-login-core-0.12.0-beta.2.tgz $R/paymastech-sk-login-nestjs-0.12.0-beta.2.tgz $R/paymastech-sk-login-widget-0.12.0-beta.2.tgz
 ```
 
 The mirror of a data request: the site hands records to the person and
@@ -297,8 +297,8 @@ SkLoginModule.forRoot<User>({
             title: `Gift card for ${card.amountText}`,
             description: 'Name the code at the checkout.',
             fields: [
-              { key: 'number', name: 'Number', value: card.number },
-              { key: 'code', name: 'Code', value: card.code, type: 'secret' },
+              { key: 'number', name: 'Number', value: card.number, copy: true },   // taken out of the record: a copy icon
+              { key: 'code', name: 'Code', value: card.code, type: 'secret' },      // a secret has the icon anyway
             ],
           },
         ],
@@ -345,7 +345,15 @@ A packet holds up to 20 records; the whole packet is at most 64 KiB.
 | `typeName` | The type for the person ("Gift card"), at most 100 characters |
 | `title` | The record name, optional; without it the record is named `typeName` |
 | `description` | What the record is and how to use it, optional, at most 500 characters |
-| `fields` | 1 to 30 fields: `{ key?, name, value, type? }`. `name` is the caption (at most 60), `value` a non-empty string (at most 4000), `type` is `text` (default), `secret` (masked in the app) or `multiline`. `key` names the field for a program (latin letters, digits, `. - _`), unique in the record |
+| `fields` | 1 to 30 fields: `{ key?, name, value, type?, copy? }`. `name` is the caption (at most 60), `value` a non-empty string (at most 4000), `type` is `text` (default), `secret` (masked in the app) or `multiline`. `key` names the field for a program (latin letters, digits, `. - _`), unique in the record. `copy: true` marks an open value the person takes out of the record to paste elsewhere (a card number, a user name): the app puts a copy icon at it, as it does at a secret |
+
+`copy` is a hint for display and nothing else. Any value of a record is
+copied by a tap on its row; the mark tells which open values the record
+is kept for and which the person just reads (terms, an expiry date). A
+`secret` field does not need it. App builds that do not know the mark
+skip it, and it does not come back with the record on a data request.
+In a field of a known type that lands in a field of the app's own record
+(`login` of a password) it has no effect.
 
 Fields of the known types, selected by `key`:
 
@@ -386,7 +394,7 @@ irreversible to `saved`.
 
 > A draft: this part of protocol § 4.6 ("A service's own type") is not
 > final and the format may still change. It ships only in pre-releases
-> (now `0.12.0-beta.1`, installed from the release files as above) and
+> (now `0.12.0-beta.2`, installed from the release files as above) and
 > needs a Secret Keeper build that knows it (a beta; released builds
 > answer that the link is not supported). Do not build production flows
 > on it yet.
@@ -452,7 +460,7 @@ record when you issue it and check it when it comes back.
 ## Signing a document (draft)
 
 > A draft: protocol § 4.9 is not final and the format may still change.
-> It ships only in pre-releases (now `0.12.0-beta.1`, installed from the
+> It ships only in pre-releases (now `0.12.0-beta.2`, installed from the
 > release files as above) and needs a Secret Keeper build that knows the
 > exchange (a beta; released builds answer that the link is not
 > supported). Do not build production flows on it yet.

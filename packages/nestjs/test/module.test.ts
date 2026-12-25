@@ -35,6 +35,13 @@ interface User {
 }
 
 let app: INestApplication;
+
+/**
+ * The application listens on the loopback address for the whole test. Left to supertest, every request
+ * binds a fresh port on all interfaces, and such a port may already belong to another program's loopback
+ * listener: the request then reaches that program (a 403, a reset, a reply that is not HTTP).
+ */
+const listenLocal = (application: INestApplication) => application.listen(0, '127.0.0.1');
 let server: IdentityKeys;
 const phone = deriveIdentityKeys(generateMnemonic());
 let blocked = false;
@@ -77,7 +84,7 @@ beforeAll(async () => {
 
   const moduleRef = await Test.createTestingModule({ imports: [AppModule] }).compile();
   app = moduleRef.createNestApplication();
-  await app.init();
+  await listenLocal(app);
   server = deriveIdentityKeys(MNEMONIC);
   expect(app.get(SkLoginService).serverAddress).toBe(server.address);
 });
@@ -131,7 +138,7 @@ describe('SkLoginModule over HTTP', () => {
     class EmbeddedModule {}
     const ref = await Test.createTestingModule({ imports: [EmbeddedModule] }).compile();
     const embeddedApp = ref.createNestApplication();
-    await embeddedApp.init();
+    await listenLocal(embeddedApp);
     try {
       const http = request(embeddedApp.getHttpServer());
       const target = await http.get('/api/sk/target').expect(200);
@@ -269,7 +276,7 @@ describe('data requests (§ 4.6) over HTTP', () => {
     class DataModule {}
     const ref = await Test.createTestingModule({ imports: [DataModule] }).compile();
     const dataApp = ref.createNestApplication();
-    await dataApp.init();
+    await listenLocal(dataApp);
     try {
       const http = request(dataApp.getHttpServer());
       const target = await http.get('/api/sk/target').expect(200);
@@ -428,7 +435,7 @@ describe('data requests (§ 4.6) over HTTP', () => {
     const ref = await Test.createTestingModule({ imports: [BelowModule] }).compile();
     const below = ref.createNestApplication();
     below.setGlobalPrefix('my_application');
-    await below.init();
+    await listenLocal(below);
     try {
       const http = request(below.getHttpServer());
       const target = await http.get('/my_application/api/sk/target').expect(200);
@@ -497,7 +504,7 @@ describe('data requests (§ 4.6) over HTTP', () => {
     class ClusterModule {}
     const ref = await Test.createTestingModule({ imports: [ClusterModule] }).compile();
     const cluster = ref.createNestApplication();
-    await cluster.init();
+    await listenLocal(cluster);
     try {
       const http = request(cluster.getHttpServer());
       const forwarded = '6.6.6.6, 2.2.2.2, 10.0.0.1';
@@ -585,7 +592,7 @@ describe('saving to the vault (§ 4.8) over HTTP', () => {
     class SaveModule {}
     const ref = await Test.createTestingModule({ imports: [SaveModule] }).compile();
     const saveApp = ref.createNestApplication();
-    await saveApp.init();
+    await listenLocal(saveApp);
     try {
       const http = request(saveApp.getHttpServer());
       const text = (type: string, sid: string, extra?: { code?: string; challenge?: number; saved?: number }) =>
@@ -724,7 +731,7 @@ describe('signing a document (§ 4.9) over HTTP', () => {
     class SignModule {}
     const ref = await Test.createTestingModule({ imports: [SignModule] }).compile();
     const signApp = ref.createNestApplication();
-    await signApp.init();
+    await listenLocal(signApp);
     try {
       const http = request(signApp.getHttpServer());
       const text = (type: string, sid: string, extra?: { code?: string; challenge?: number }, plaintext?: string) =>
